@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Per-host connection modes: auto, host (“Wait for computer”), device (“Pi initiates”).
 - Interruptible switching: selecting another computer aborts an in-flight connection attempt.
 - Timed dashboard pairing window with confirmation/passkey prompts and automatic host enrollment.
+- Optional 1602 I2C LCD status display showing the clock and active computer.
 - Persistent last-host reconnection with configurable retry interval.
 - Optional dashboard token; token-free trusted-intranet mode.
 - Bluetooth socket security enforcement and connection diagnostics.

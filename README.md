@@ -37,8 +37,9 @@ Pairing is not the same as a working HID connection. The Bluetooth HID listener 
 - Local dashboard for host selection, pause/resume, and timed pairing.
 - Two-minute pairing window with confirmation/passkey prompts.
 - Automatic host enrollment and up to ten shortcut slots.
-- Persistent last-host selection and reconnect attempts.
+| Persistent last-host reconnection and configurable retry interval.
 - Optional dashboard token; trusted-intranet deployments can disable it explicitly.
+- Optional 1602 I²C LCD status display: clock plus the currently connected computer, so no dashboard is needed for a glance.
 - No video switching or clipboard sharing; each computer keeps its own display.
 
 ## Getting started

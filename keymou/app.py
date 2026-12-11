@@ -563,6 +563,57 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error': 'Bluetooth action failed; check service logs and try again'})
 
 
+def lcd_status_lines(status):
+    """Map bridge status to the two 16-column LCD lines."""
+    line1 = time.strftime('%a %d %H:%M:%S')
+    host = next((h for h in status.get('hosts', []) if h.get('address', '').upper() == (status.get('target') or '').upper()), None)
+    name = (host or {}).get('name')
+    if status.get('switching'):
+        line2 = 'Switching…'
+    elif status.get('paused'):
+        line2 = 'Paused'
+    elif status.get('pairing', {}).get('active'):
+        line2 = 'Pairing mode on'
+    elif status.get('connected'):
+        line2 = name or status.get('target') or 'Connected'
+    else:
+        line2 = 'No connection'
+    return line1, line2
+
+
+def start_lcd(bridge, config):
+    """Start the optional LCD status thread; returns a shutdown callback."""
+    try:
+        from .lcd import Lcd1602
+    except ImportError:
+        LOG.info('LCD disabled: smbus2 is not installed')
+        return None
+    try:
+        lcd = Lcd1602.detect(lambda number: __import__('smbus2').SMBus(number))
+    except Exception as exc:
+        LOG.info('LCD disabled: %s', exc)
+        return None
+    LOG.info('LCD status display enabled')
+
+    stop = threading.Event()
+
+    def loop():
+        last = None
+        while not stop.wait(1):
+            try:
+                lines = lcd_status_lines(bridge.status())
+                if lines != last:
+                    lcd.text(*lines)
+                    last = lines
+            except Exception:
+                LOG.exception('LCD update failed; disabling LCD')
+                break
+        lcd.close()
+
+    threading.Thread(target=loop, daemon=True).start()
+    return stop.set
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', default='/etc/keymou.json')
@@ -582,9 +633,12 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if config.get('connect_on_start', False) and config['hosts'] and not config.get('last_host'):
         bridge.request(0)
+    lcd_stop = start_lcd(bridge, config) if config.get('lcd', True) else None
     try:
         bridge.capture()
     finally:
+        if lcd_stop:
+            lcd_stop()
         server.shutdown()
         bridge.bluetooth.disconnect()
 

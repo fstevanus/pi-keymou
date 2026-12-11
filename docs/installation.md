@@ -151,6 +151,19 @@ sudo systemctl start keymou
 
 Do not overwrite your live configuration with the example during an update. Check the changelog for configuration changes. To roll back code, restore a known working checkout and reinstall its `keymou` directory; restore your private config backup only if needed.
 
+## LCD status display (optional)
+
+A standard HD44780 1602 LCD on a PCF8574 I2C backpack shows the current date/time on line 1 and the active computer (or `No connection`, `Switching…`, `Paused`, `Pairing mode on`) on line 2.
+
+Wiring (typical backpack): VCC to 5V, GND to GND, SDA/SDL to the Pi's matching pins on the 40-pin header. Enable I2C (`sudo raspi-config nonint do_i2c 0`, then reboot) and install the driver:
+
+```sh
+sudo apt install python3-smbus2 i2c-tools
+sudo i2cdetect -y 1   # backpack usually appears at 0x27 or 0x3F
+```
+
+Keymou probes 0x27 and 0x3F on startup. If neither responds, it logs `LCD disabled` and keeps running. Set `"lcd": false` in the configuration to disable the feature. A failed update disables the LCD for the current session rather than breaking input forwarding.
+
 ## Token-free intranet access
 
 Set `"token": ""` in `/etc/keymou.json` and restart Keymou to open the dashboard without a login. The dashboard detects this automatically. Anyone who can reach port 8080 can then switch hosts, pause input, and approve pairing. Keep access limited to your trusted network (including IPv6/firewall rules); do not expose it publicly. Cross-site browser writes are rejected, but this is not a substitute for network access controls. Restore a random token of at least 24 characters to enable authentication again.

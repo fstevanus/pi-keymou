@@ -11,6 +11,7 @@ The service reads `/etc/keymou.json`. Start with [`config.example.json`](../conf
 | `reconnect` | `true` | Retry the last selected host while disconnected |
 | `last_host` | absent | Saved Bluetooth address of last selected host; normally managed automatically |
 | `hosts` | `[]` | List of host objects (max ten). Each host has `name`, Bluetooth `address`, a `shortcut` number from 1–10 (F1–F10), and `connection_mode` (`auto`, `host`, or `device`; default `auto`). Legacy configs missing `shortcut` or `connection_mode` are normalized on load. |
+| `lcd` | `true` | Show status on an I2C 1602 LCD if a backpack is attached |
 | `devices` | `[]` | Explicit evdev paths; empty automatically captures USB keyboard/mouse interfaces |
 | `connect_on_start` | `false` | Legacy option: select first host at startup if no `last_host` is stored |
 
