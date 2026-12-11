@@ -16,6 +16,12 @@ UUID = '00001124-0000-1000-8000-00805f9b34fb'
 PATH = '/org/keymou/profile'
 AGENT_PATH = '/org/keymou/agent'
 PAIRING_WINDOW_SECONDS = 120
+# Numeric Linux constants; some CPython builds omit the named attributes.
+AF_BLUETOOTH = getattr(socket, 'AF_BLUETOOTH', 31)
+SOCK_SEQPACKET = getattr(socket, 'SOCK_SEQPACKET', 5)
+BTPROTO_L2CAP = getattr(socket, 'BTPROTO_L2CAP', 0)
+BT_SECURITY = getattr(socket, 'BT_SECURITY', 4)
+SOL_BLUETOOTH = getattr(socket, 'SOL_BLUETOOTH', 274)
 HID_UUID = UUID
 HID_UUIDS = {UUID, '00001124-0000-1000-8000-00805f9b34fb'}
 DEFAULT_CONNECT_TIMEOUT = 20.0
@@ -151,7 +157,7 @@ class Bluetooth:
         props.Set('org.bluez.Adapter1', 'Alias', 'Keymou')
         self.address = str(props.Get('org.bluez.Adapter1', 'Address'))
         # BlueZ owns the control PSM; the application owns the interrupt PSM.
-        self.listener = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+        self.listener = socket.socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP)
         self._apply_socket_security(self.listener, self.security)
         self.listener.bind((self.address, 19))
         self.listener.listen(2)
@@ -207,12 +213,12 @@ class Bluetooth:
         return levels[name]
 
     def _apply_socket_security(self, channel, security='medium'):
+        if getattr(socket, 'AF_BLUETOOTH', None) is None:
+            raise ConnectionError('Bluetooth socket support is unavailable on this system')
         level = self._security_level(security)
         if level is None:
             return
-        # Linux UAPI constants are not exported by all CPython versions.
-        bt_security = getattr(socket, 'BT_SECURITY', 4)
-        sol_bluetooth = getattr(socket, 'SOL_BLUETOOTH', 274)
+        bt_security, sol_bluetooth = BT_SECURITY, SOL_BLUETOOTH
         if bt_security is None or sol_bluetooth is None:
             raise ConnectionError('Bluetooth socket security is unavailable on this system')
         try:
@@ -733,7 +739,7 @@ class Bluetooth:
         control = None
         interrupt = None
         try:
-            control = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+            control = socket.socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP)
             with self.lock:
                 self._connecting.add(control)
             try:
@@ -769,7 +775,7 @@ class Bluetooth:
                     raise ConnectionError('Inbound control connection took over before outbound interrupt completed')
                 raise ConnectionError('Control connection was not accepted')
 
-            interrupt = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+            interrupt = socket.socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP)
             with self.lock:
                 self._connecting.add(interrupt)
             try:

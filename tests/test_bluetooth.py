@@ -1,4 +1,5 @@
 import importlib.util
+import socket
 import sys
 import types
 import threading
@@ -309,29 +310,17 @@ class BluetoothLogicTests(unittest.TestCase):
 
     def test_security_failclosed_missing_constants(self):
         bt = self.make_bt()
-        # simulate missing constants
-        old_bt = getattr(self.btmod.socket, 'BT_SECURITY', None)
-        old_sol = getattr(self.btmod.socket, 'SOL_BLUETOOTH', None)
+        # simulate a socket module without Bluetooth support
+        had_af = hasattr(socket, 'AF_BLUETOOTH')
+        af_value = getattr(socket, 'AF_BLUETOOTH', None)
+        if had_af:
+            del socket.AF_BLUETOOTH
         try:
-            self.btmod.socket.BT_SECURITY = None
-            self.btmod.socket.SOL_BLUETOOTH = None
             with self.assertRaises(ConnectionError):
                 bt._apply_socket_security(FakeSocket(), 'medium')
         finally:
-            if old_bt is None:
-                try:
-                    delattr(self.btmod.socket, 'BT_SECURITY')
-                except Exception:
-                    pass
-            else:
-                self.btmod.socket.BT_SECURITY = old_bt
-            if old_sol is None:
-                try:
-                    delattr(self.btmod.socket, 'SOL_BLUETOOTH')
-                except Exception:
-                    pass
-            else:
-                self.btmod.socket.SOL_BLUETOOTH = old_sol
+            if had_af:
+                socket.AF_BLUETOOTH = af_value
 
     def test_listener_security_applied_before_bind(self):
         # Reconstruct a minimal init-like sequence around listener setup.
