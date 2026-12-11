@@ -35,7 +35,14 @@ A Bluetooth bond does not guarantee that both HID channels are open. Select the 
 
 ### Windows: PSM not supported
 
-On the tested Windows host, pairing succeeded but L2CAP HID control connection (PSM 17) returned **“Connection refused — PSM not supported”**. The cause is not yet established. It may involve service discovery, driver binding, or the prototype's HID compatibility; do not assume a missing driver is the proven cause.
+This was an implementation bug, now fixed: the BlueZ profile was registered without an explicit `PSM` option, so BlueZ never opened the HID control listener and **every computer-initiated connection to the Pi was refused** with “Connection refused — PSM not supported”. Registering the profile with `PSM: 17` (and keeping the interrupt listener on PSM 19) resolved it; pairing and HID input then worked on the tested Windows host with the host set to “Wait for computer” mode.
+
+If you still see this error:
+
+- update to the current code and confirm `PSM` is passed to `RegisterProfile`;
+- test the Pi's listener by dialing it from a paired Linux host: PSM 17 and 19 should both be accepted;
+- set the host's connection mode to “Wait for computer” and connect from that computer's Bluetooth settings, since some stacks do not accept device-initiated dials reliably;
+- remove and re-pair the bond on both sides if the host cached the old service state.
 
 Inspect Keymou's device properties in Windows and check whether a keyboard/mouse HID service or driver error is shown. Report the Windows build, Bluetooth adapter/driver, and a sanitized error description. If retrying pairing, remove the bond on both sides first. No Windows fix is currently verified.
 

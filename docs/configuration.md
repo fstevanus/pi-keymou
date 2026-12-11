@@ -10,7 +10,7 @@ The service reads `/etc/keymou.json`. Start with [`config.example.json`](../conf
 | `token` | empty | Empty disables authentication; nonempty must be at least 24 characters. The example placeholder is rejected |
 | `reconnect` | `true` | Retry the last selected host while disconnected |
 | `last_host` | absent | Saved Bluetooth address of last selected host; normally managed automatically |
-| `hosts` | `[]` | Ordered list of `{ "name": "Computer", "address": "AA:BB:CC:DD:EE:01" }`; maximum ten |
+| `hosts` | `[]` | List of host objects (max ten). Each host has `name`, Bluetooth `address`, a `shortcut` number from 1–10 (F1–F10), and `connection_mode` (`auto`, `host`, or `device`; default `auto`). Legacy configs missing `shortcut` or `connection_mode` are normalized on load. |
 | `devices` | `[]` | Explicit evdev paths; empty automatically captures USB keyboard/mouse interfaces |
 | `connect_on_start` | `false` | Legacy option: select first host at startup if no `last_host` is stored |
 
@@ -31,11 +31,21 @@ sudo systemctl start keymou
 
 Generate a token with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Never commit the live configuration.
 
-## Host order and removal
+## Host shortcuts, connection mode, and removal
 
-Host order determines F1–F10 shortcuts. Dashboard enrollment appends a new host; re-pairing a known address updates its name without changing its slot. There is no dashboard delete/reorder UI yet.
+Each host has an explicit `shortcut` field (`1`–`10`, mapped to Ctrl+Alt+F1–F10). Shortcuts are independent of list order. When a new host is paired, Keymou assigns the first free shortcut automatically. Existing configs that predate shortcuts are migrated on load by keeping the current list-position mapping.
 
-To remove a host, stop Keymou, delete its entry from `hosts`, clear `last_host` if it refers to that host, and restart. If you also want to revoke the Bluetooth bond, run `sudo bluetoothctl remove HOST_BLUETOOTH_ADDRESS` and forget Keymou on the computer. Reordering entries changes shortcuts.
+Each host also has a `connection_mode`:
+
+- `auto` (default): Keymou may initiate outbound reconnection attempts for the selected/last host (current behavior).
+- `host`: "Wait for computer" / host-initiated mode. Keymou selects the target but does not repeatedly force outbound reconnect attempts; it waits for the computer to connect back to the Pi. This is useful on platforms where the computer side must initiate HID reconnection.
+- `device`: "Pi initiates". Keymou keeps using outbound connect attempts when switching/reconnecting.
+
+The dashboard order defines shortcuts: the first card is Ctrl + Alt + F1, the second F2, and so on. Click a computer card to connect to it. Drag cards to reorder them; shortcuts update to match the new order (occupied slots are not swapped—order wins). Reordering is rejected while a switch is queued. The dashboard also has a **Forget** action (with confirmation) that revokes the BlueZ bond when present, disconnects only if that host is the active target, removes the saved host, and clears `last_host` when it referred to that host. Forgotten devices can be paired again. Forget is rejected while a switch is in flight/queued (safe default).
+
+For manual removal, stop Keymou, delete the host entry from `hosts`, clear `last_host` if it refers to that host, and restart. If needed, also run `sudo bluetoothctl remove HOST_BLUETOOTH_ADDRESS`.
+
+**Windows note (current uncertainty):** Windows HID reconnection behavior can vary by stack/driver state. Keymou cannot guarantee automatic reconnection on Windows in every case. If `auto`/`device` mode does not reconnect reliably after switching away and back, set that host to `host` ("Wait for computer") and initiate the connection from Windows Bluetooth settings/devices UI.
 
 ## Input selection
 

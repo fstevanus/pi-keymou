@@ -4,7 +4,7 @@
 
 Turn a wired USB keyboard and mouse attached to a Raspberry Pi 3 into a Bluetooth keyboard and mouse for an Ubuntu PC and Windows laptop. Runs on Raspberry Pi OS Lite, with no monitor or desktop on the Pi and no client software on the computers. Each computer uses its own display.
 
-**Status: prototype under hardware testing.** Ubuntu input has worked on a Pi 3. Dashboard pairing with Windows succeeded, but Windows rejected the HID connection; Windows input is currently unverified/non-working on the tested host. Expect to collect logs and possibly adjust BlueZ compatibility before daily use. This is Classic Bluetooth HID, not BLE. One computer receives input at a time; switching disconnects and reconnects, so it is not instantaneous.
+**Status: prototype under hardware testing.** Keyboard and mouse input verified working on Ubuntu and one Windows host with a Pi 3. Other Bluetooth stacks and Pi models are untested; expect to collect logs and possibly adjust BlueZ compatibility before daily use. This is Classic Bluetooth HID, not BLE. One computer receives input at a time; switching disconnects and reconnects, so it is not instantaneous.
 
 ## Hardware
 

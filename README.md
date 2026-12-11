@@ -9,7 +9,7 @@ Plug a keyboard and mouse into a Raspberry Pi, pair computers with the Pi, and s
 ```text
 USB keyboard ─┐                          ┌─ Ubuntu computer
               ├─ Raspberry Pi ─Bluetooth─┤  (one active host)
-USB mouse ────┘          │               └─ Windows computer [experimental]
+USB mouse ────┘          │               └─ Windows computer
                          └─ Local web dashboard
 ```
 
@@ -21,12 +21,12 @@ USB mouse ────┘          │               └─ Windows computer [ex
 | --- | --- |
 | Raspberry Pi 3 Model B | Runs headlessly on a Debian 13-based Raspberry Pi installation, BlueZ 5.82 |
 | Ubuntu host | Keyboard, mouse, scrolling, and reconnection after service restart have worked |
-| Windows host | Dashboard pairing succeeds, but HID connection was rejected with “PSM not supported”; input does **not** currently work on the tested host |
+| Windows host | Pairing and HID input verified working on one tested Windows host after the PSM 17 listener fix |
 | Mouse smoothness | Movement batching implemented; latency and radio interference still need evaluation |
 | Pi Zero W / other boards | Not verified; Zero W also needs a suitable USB OTG hub |
 | Login, UAC, BIOS, disk unlock | Not verified; do not rely on pre-boot support |
 
-Pairing is not the same as a working HID connection. Windows compatibility is an open engineering task, not a supported feature claim. See [known issues and troubleshooting](docs/troubleshooting.md).
+Pairing is not the same as a working HID connection. The Bluetooth HID listener and connection handling are the sensitive parts; see [known issues and troubleshooting](docs/troubleshooting.md).
 
 ## Features
 

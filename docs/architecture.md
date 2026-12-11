@@ -15,6 +15,8 @@ A BlueZ `Agent1` advertises `KeyboardDisplay`. The dashboard opens a two-minute 
 
 The last-selected host is retried while disconnected. Reconnection does not choose other hosts automatically. Pairing mode suspends automatic retries; selecting another host remains an explicit action.
 
+Per-host `connection_mode` controls outbound reconnect behavior: `auto`/`device` allow Pi-initiated connect attempts; `host` ("Wait for computer") does not repeatedly force outbound reconnects and avoids retry loops while that target is already selected/disconnected waiting for the computer to initiate. This is a pragmatic mode for platforms with unreliable host-side acceptance of Pi-initiated HID reconnection (Windows behavior is currently uncertain and not guaranteed).
+
 ## HTTP API
 
 Implemented using Python's `ThreadingHTTPServer`; not intended for internet exposure. The browser UI is `keymou/dashboard.html` with no external script dependencies.
@@ -26,7 +28,10 @@ When a token is configured, all API requests require `Authorization: Bearer TOKE
 | GET | `/` | Dashboard HTML |
 | GET | `/api/status` | Target, connection/error state, pause/switch state, hosts, input names, pairing state |
 | GET | `/api/paired` | BlueZ paired devices |
-| POST | `/api/switch` | `{ "slot": 0 }`, zero-based host index |
+| POST | `/api/switch` | `{ "slot": 0 }` (legacy zero-based index) or `{ "address": "AA:BB:CC:DD:EE:FF" }` (preferred stable ID) |
+| POST | `/api/host/shortcut` | `{ "address": "...", "shortcut": 1 }` (1–10). Reassigns a shortcut; occupied slots are swapped. |
+| POST | `/api/host/mode` | `{ "address": "...", "mode": "auto"|"host"|"device" }`. Validates and saves per-host connection mode. |
+| POST | `/api/host/forget` | `{ "address": "..." }`. Revokes BlueZ bond when present, disconnects only if active target, removes saved host, clears matching `last_host`. Rejected while a switch is in flight/queued. |
 | POST | `/api/pause` | `{}`; toggles pause, not idempotent |
 | POST | `/api/pair/start` | `{}`; opens pairing window |
 | POST | `/api/pair/stop` | `{}`; closes pairing window |

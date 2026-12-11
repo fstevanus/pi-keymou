@@ -30,7 +30,7 @@ Useful validation on real hardware includes:
 - USB unplug/replug;
 - host sleep/wake and Pi reboot when relevant.
 
-Current known status (update docs if this changes): USB keyboard/mouse input, SDP registration, and a manually paired Ubuntu connection have worked on a Pi 3. Dashboard-based enrollment worked in testing, but input did not. On Windows, pairing was observed but the host refused the HID connection in at least one case; Windows interoperability still needs end-to-end testing.
+Current known status (update docs if this changes): keyboard/mouse input and switching verified on Ubuntu and one Windows host with a Pi 3, including dashboard-based pairing and both connection directions. Other OS versions, Bluetooth adapters, and Pi models are untested.
 
 When reporting hardware issues, include the Pi model/OS, BlueZ version, host OS, what you expected, what happened, and relevant service logs. Redact Bluetooth addresses and other private identifiers from logs before sharing.
 

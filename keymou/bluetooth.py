@@ -16,6 +16,23 @@ UUID = '00001124-0000-1000-8000-00805f9b34fb'
 PATH = '/org/keymou/profile'
 AGENT_PATH = '/org/keymou/agent'
 PAIRING_WINDOW_SECONDS = 120
+HID_UUID = UUID
+HID_UUIDS = {UUID, '00001124-0000-1000-8000-00805f9b34fb'}
+DEFAULT_CONNECT_TIMEOUT = 20.0
+AUTO_INBOUND_GRACE = 1.5
+
+
+def _dbus_error(name, message=''):
+    # dbus-python accepts (message, name=name); keep compatibility with tests/mocks.
+    try:
+        return dbus.exceptions.DBusException(message or name, name=name)
+    except Exception:
+        err = dbus.DBusException(message or name)
+        try:
+            err._dbus_error_name = name
+        except Exception:
+            pass
+        return err
 
 
 def service_record():
@@ -37,7 +54,7 @@ def service_record():
 <attribute id="0x020b"><uint16 value="0x0100"/></attribute>
 <attribute id="0x020c"><uint16 value="0x0c80"/></attribute>
 <attribute id="0x020d"><boolean value="false"/></attribute>
-<attribute id="0x020e"><boolean value="true"/></attribute>
+<attribute id="0x020e"><boolean value="false"/></attribute>
 <attribute id="0x020f"><uint16 value="0x0640"/></attribute>
 <attribute id="0x0210"><uint16 value="0x0320"/></attribute>
 </record>'''
@@ -105,7 +122,7 @@ class Agent(dbus.service.Object):
     @dbus.service.method('org.bluez.Agent1', in_signature='os', out_signature='')
     def AuthorizeService(self, device, uuid):
         if not self.bridge._authorize_service(device, uuid):
-            raise dbus.DBusException('org.bluez.Error.Rejected')
+            raise _dbus_error('org.bluez.Error.Rejected', 'Service not authorized')
 
 
 class Bluetooth:
@@ -117,8 +134,11 @@ class Bluetooth:
         self.generation = 0
         self.outbound = False
         self.control = self.interrupt = None
+        self.control_origin = self.interrupt_origin = None
+        self._connecting = set()
         self.error = ''
         self.on_paired = None
+        self.security = 'medium'
         self._pairing_active = False
         self._pairing_deadline = 0.0
         self._pairing_timer = None
@@ -132,11 +152,14 @@ class Bluetooth:
         self.address = str(props.Get('org.bluez.Adapter1', 'Address'))
         # BlueZ owns the control PSM; the application owns the interrupt PSM.
         self.listener = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+        self._apply_socket_security(self.listener, self.security)
         self.listener.bind((self.address, 19))
         self.listener.listen(2)
         self.profile = Profile(self.bus, self)
         manager = dbus.Interface(self.bus.get_object('org.bluez', '/org/bluez'), 'org.bluez.ProfileManager1')
-        manager.RegisterProfile(PATH, UUID, {'Name': 'Keymou', 'Role': 'server', 'RequireAuthentication': True, 'RequireAuthorization': False, 'ServiceRecord': service_record()})
+        # Explicit PSM: without it BlueZ does not open the control-channel
+        # listener, so hosts dialing PSM 17 get "PSM not supported" refusals.
+        manager.RegisterProfile(PATH, UUID, {'Name': 'Keymou', 'Role': 'server', 'PSM': dbus.UInt16(17), 'RequireAuthentication': True, 'RequireAuthorization': False, 'ServiceRecord': service_record()})
         self.agent = Agent(self.bus, self)
         agent_manager = dbus.Interface(self.bus.get_object('org.bluez', '/org/bluez'), 'org.bluez.AgentManager1')
         try:
@@ -161,17 +184,90 @@ class Bluetooth:
                 result.append({'address': str(device['Address']), 'name': str(device.get('Alias', device['Address']))})
         return result
 
-    def accept_control(self, address, channel, generation=None):
+    def _normalize_address(self, address):
+        return str(address or '').upper().strip()
+
+    def _same_address(self, left, right):
+        return bool(left) and bool(right) and self._normalize_address(left) == self._normalize_address(right)
+
+    def _is_paired(self, address):
+        address = self._normalize_address(address)
+        try:
+            return any(self._normalize_address(device.get('address')) == address for device in self.devices())
+        except Exception:
+            return False
+
+    def _security_level(self, security):
+        if security is None or security == '' or str(security).lower() == 'none':
+            return None
+        name = str(security).lower()
+        levels = {'low': 1, 'medium': 2, 'high': 3, 'fips': 4}
+        if name not in levels:
+            raise ValueError(f'Unknown Bluetooth security level: {security}')
+        return levels[name]
+
+    def _apply_socket_security(self, channel, security='medium'):
+        level = self._security_level(security)
+        if level is None:
+            return
+        # Linux UAPI constants are not exported by all CPython versions.
+        bt_security = getattr(socket, 'BT_SECURITY', 4)
+        sol_bluetooth = getattr(socket, 'SOL_BLUETOOTH', 274)
+        if bt_security is None or sol_bluetooth is None:
+            raise ConnectionError('Bluetooth socket security is unavailable on this system')
+        try:
+            channel.setsockopt(sol_bluetooth, bt_security, bytes([level, 0]))
+        except OSError as exc:
+            raise ConnectionError(f'Failed to enable Bluetooth security: {exc}') from exc
+
+    def _close_channel(self, channel):
+        if not channel:
+            return
+        try:
+            channel.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        except Exception:
+            pass
+        try:
+            channel.close()
+        except Exception:
+            pass
+
+    def _set_error(self, message, *, generation=None):
         with self.lock:
-            if address != self.target or (generation is None and self.outbound) or (generation is not None and generation != self.generation):
-                channel.close()
+            if generation is not None and generation != self.generation:
                 return
-            if self.control:
-                self.control.close()
-            self.control = channel
-        threading.Thread(target=self._control_loop, args=(channel,), daemon=True).start()
+            self.error = str(message)
+
+    def accept_control(self, address, channel, generation=None, origin='inbound'):
+        accepted = False
+        origin = 'outbound' if origin == 'outbound' else 'inbound'
+        with self.lock:
+            same_target = self._same_address(address, self.target)
+            generation_ok = generation is None or generation == self.generation
+            # Accept selected paired host inbound control even during outbound.
+            # Never let a stale outbound connect replace an established inbound channel.
+            if same_target and generation_ok:
+                if origin == 'outbound' and self.control and self.control_origin != 'outbound':
+                    self._close_channel(channel)
+                else:
+                    if self.control:
+                        self._close_channel(self.control)
+                    self.control = channel
+                    self.control_origin = origin
+                    self.error = ''
+                    accepted = True
+            else:
+                self._close_channel(channel)
+        if accepted:
+            threading.Thread(target=self._control_loop, args=(channel,), daemon=True).start()
 
     def _control_loop(self, channel):
+        try:
+            channel.settimeout(None)
+        except Exception:
+            pass
         try:
             while True:
                 data = channel.recv(128)
@@ -192,25 +288,98 @@ class Bluetooth:
                         break
                 else:
                     channel.send(b'\x03')  # unsupported request
-        except OSError:
-            pass
+        except OSError as exc:
+            LOG.debug('Control channel ended: %s', exc)
+        except Exception:
+            LOG.exception('Unexpected control channel error')
         finally:
             with self.lock:
                 if self.control is channel:
-                    self.disconnect()
+                    # Only disconnect this connection generation; stale channels must not
+                    # tear down a newer/complete connection.
+                    self._disconnect_locked(reason='Control channel closed')
 
     def _accept_interrupt(self):
         while True:
-            channel, peer = self.listener.accept()
-            with self.lock:
-                if peer[0] != self.target or self.outbound:
-                    channel.close()
+            try:
+                channel, peer = self.listener.accept()
+            except OSError as exc:
+                LOG.warning('Interrupt listener accept failed: %s', exc)
+                time.sleep(0.2)
+                continue
+            except Exception:
+                LOG.exception('Unexpected interrupt listener failure')
+                time.sleep(0.2)
+                continue
+            try:
+                with self.lock:
+                    target = self.target
+                    generation = self.generation
+                    same_target = self._same_address(peer[0], target)
+                    paired = same_target and self._is_paired(peer[0])
+                if not same_target or not paired:
+                    self._close_channel(channel)
                     continue
-                if self.interrupt:
-                    self.interrupt.close()
-                channel.settimeout(0.2)
-                self.interrupt = channel
-                self.error = ''
+                # Accept selected paired host inbound even during outbound.
+                try:
+                    self._apply_socket_security(channel, getattr(self, 'security', 'medium'))
+                except Exception as exc:
+                    LOG.warning('Rejected interrupt connection from %s: %s', peer[0], exc)
+                    self._close_channel(channel)
+                    self._set_error('Bluetooth security negotiation failed', generation=generation)
+                    continue
+                try:
+                    channel.settimeout(0.5)
+                except Exception:
+                    pass
+                with self.lock:
+                    if not self._same_address(peer[0], self.target) or generation != self.generation:
+                        self._close_channel(channel)
+                        continue
+                    # Only replace the interrupt channel when the control channel belongs
+                    # to the same inbound connection attempt. This prevents an old outbound
+                    # control+new inbound interrupt mix.
+                    if self.control and self.control_origin == 'outbound':
+                        # Keep current control; inbound interrupt can't be paired with it safely.
+                        # Let outbound finish/fail on its own; do not close existing interrupt.
+                        self._close_channel(channel)
+                        continue
+                    if self.interrupt:
+                        self._close_channel(self.interrupt)
+                    self.interrupt = channel
+                    self.interrupt_origin = 'inbound'
+                    self.error = ''
+                    LOG.info('Accepted inbound interrupt channel from %s', peer[0])
+            except Exception:
+                LOG.exception('Failed while handling inbound interrupt connection')
+                try:
+                    self._close_channel(channel)
+                except Exception:
+                    pass
+
+    def _disconnect_locked(self, *, forget_target=False, reason=''):
+        self.generation += 1
+        if forget_target:
+            self.target = None
+        if reason:
+            self.error = str(reason)
+        channels = (self.control, self.interrupt)
+        self.control = self.interrupt = None
+        self.control_origin = self.interrupt_origin = None
+        self.outbound = False
+        connecting = list(self._connecting)
+        self._connecting.clear()
+        for channel in channels:
+            self._close_channel(channel)
+        for channel in connecting:
+            self._close_channel(channel)
+
+    def interrupt_connect(self):
+        """Abort any in-flight outbound connect by closing its sockets."""
+        with self.lock:
+            sockets = list(self._connecting)
+        for channel in sockets:
+            self._close_channel(channel)
 
     def _device_path(self, address):
         return self.adapter_path + '/dev_' + address.replace(':', '_')
@@ -239,12 +408,19 @@ class Bluetooth:
         except Exception as exc:
             LOG.warning('Could not disable pairable: %s', exc)
 
-    def start_pairing(self):
+    def start_pairing(self, timeout=PAIRING_WINDOW_SECONDS):
+        try:
+            timeout = int(timeout)
+        except (TypeError, ValueError):
+            raise ValueError('Pairing timeout must be a whole number of seconds')
+        if timeout <= 0:
+            raise ValueError('Pairing timeout must be positive')
         with self.lock:
             was_active = self._pairing_active
             self._pairing_active = True
-            self._pairing_deadline = time.monotonic() + PAIRING_WINDOW_SECONDS
-            self._pairing_message = 'Pairing window is open for 120 seconds.'
+            self._pairing_deadline = time.monotonic() + timeout
+            self._pairing_timeout_seconds = timeout
+            self._pairing_message = f'Pairing window is open for {timeout} seconds.'
             if not was_active:
                 self._pairing_display = None
                 self._pending = None
@@ -252,7 +428,6 @@ class Bluetooth:
             self._set_adapter('Pairable', dbus.Boolean(True))
             self._set_adapter('Discoverable', dbus.Boolean(True))
         except Exception as exc:
-            # Failed to open window: close state and adapter flags.
             with self.lock:
                 self._pairing_active = False
                 self._pairing_deadline = 0.0
@@ -268,7 +443,8 @@ class Bluetooth:
                 self._pairing_timer = None
             if not self._pairing_active:
                 return False
-            self._pairing_timer = GLib.timeout_add_seconds(PAIRING_WINDOW_SECONDS, self._pairing_timeout)
+            timeout = int(getattr(self, '_pairing_timeout_seconds', PAIRING_WINDOW_SECONDS))
+            self._pairing_timer = GLib.timeout_add_seconds(timeout, self._pairing_timeout)
         return False
 
     def _pairing_timeout(self):
@@ -301,7 +477,7 @@ class Bluetooth:
             err = pending.get('err')
             if err:
                 try:
-                    err(dbus.DBusException('org.bluez.Error.Rejected'))
+                    err(_dbus_error('org.bluez.Error.Rejected'))
                 except Exception:
                     pass
         self._close_pairing_window()
@@ -345,7 +521,7 @@ class Bluetooth:
         ok, err = pending['ok'], pending['err']
         try:
             if not accept:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
                 return
             if kind == 'confirm' or kind == 'authorize':
                 ok()
@@ -358,16 +534,16 @@ class Bluetooth:
                     raise ValueError('PIN code is required')
                 ok(str(passkey).strip())
             else:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
         except ValueError:
             try:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
             except Exception:
                 pass
             raise
         except Exception:
             try:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
             except Exception:
                 pass
             raise
@@ -393,10 +569,10 @@ class Bluetooth:
     def _agent_request(self, kind, device, ok, err, passkey=None):
         with self.lock:
             if not self._pairing_active:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
                 return
             if self._pending is not None:
-                err(dbus.DBusException('org.bluez.Error.Rejected'))
+                err(_dbus_error('org.bluez.Error.Rejected'))
                 return
             self._pending = {
                 'kind': kind,
@@ -469,60 +645,217 @@ class Bluetooth:
             return False
         GLib.idle_add(finish)
 
-    def disconnect(self):
+    def disconnect(self, *, forget_target=False, reason=''):
         with self.lock:
-            self.generation += 1
-            for channel in (self.control, self.interrupt):
-                if channel:
-                    try:
-                        channel.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                    channel.close()
-            self.control = self.interrupt = None
+            self._disconnect_locked(forget_target=forget_target, reason=reason)
 
-    def connect(self, address):
-        """Called by the single switching worker, never the event reader."""
-        if address not in {d['address'] for d in self.devices()}:
-            raise ValueError('Pair this computer with bluetoothctl first')
+    def remove_device(self, address, *, disconnect=False):
+        address = self._normalize_address(address)
         with self.lock:
+            is_target = self._same_address(self.target, address)
+        if disconnect and is_target:
+            self.disconnect(forget_target=True)
+        path = self._device_path(address)
+        try:
+            adapter = dbus.Interface(self.bus.get_object('org.bluez', self.adapter_path), 'org.bluez.Adapter1')
+            adapter.RemoveDevice(path)
+        except dbus.DBusException as exc:
+            name = getattr(exc, 'get_dbus_name', lambda: '')()
+            if name != 'org.bluez.Error.DoesNotExist':
+                raise
+        with self.lock:
+            if self._same_address(self.target, address):
+                self.target = None
+                self.error = ''
+
+    def connect(self, address, mode='auto', timeout=DEFAULT_CONNECT_TIMEOUT, security='medium'):
+        """Connect to a paired host.
+
+        mode:
+          - 'auto': brief inbound grace, then outbound fallback.
+          - 'host': select target and wait for inbound connections (no outbound).
+          - 'device': outbound connect.
+        """
+        address = self._normalize_address(address)
+        mode = str(mode or 'auto').lower()
+        if mode not in ('auto', 'host', 'device'):
+            raise ValueError("mode must be 'auto', 'host', or 'device'")
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError):
+            raise ValueError('timeout must be a number of seconds')
+        if timeout <= 0:
+            raise ValueError('timeout must be positive')
+
+        if address not in {self._normalize_address(d['address']) for d in self.devices()}:
+            raise ValueError('Pair this computer with bluetoothctl first')
+
+        with self.lock:
+            if self._same_address(self.target, address) and (mode == 'host' or self.control or self.interrupt):
+                # Keep an existing selection/connection to this target; tearing it
+                # down would kill a host-initiated connection in progress.
+                self.security = security
+                self.error = ''
+                return
             self.disconnect()
             self.target = address
             self.error = ''
-            self.outbound = True
+            self.security = security
             generation = self.generation
+
+        def connected():
+            with self.lock:
+                return generation == self.generation and self._same_address(self.target, address) and bool(self.control and self.interrupt)
+
+        deadline = time.monotonic() + timeout
+        inbound_grace = min(AUTO_INBOUND_GRACE, timeout)
+        if mode == 'host':
+            return  # Leave listeners available indefinitely; no retry teardown.
+        if mode == 'auto':
+            grace_deadline = time.monotonic() + (timeout if mode == 'host' else inbound_grace)
+            while time.monotonic() < grace_deadline and time.monotonic() < deadline:
+                if connected():
+                    return
+                time.sleep(0.05)
+            if mode == 'host':
+                if connected():
+                    return
+                self._set_error('Timed out waiting for host to connect', generation=generation)
+                raise TimeoutError(f'Timed out waiting for host {address} to connect')
+
+        if connected():
+            return
+
+        with self.lock:
+            if generation != self.generation or not self._same_address(self.target, address):
+                raise ConnectionError('Connection attempt was superseded')
+            self.outbound = True
+        control = None
+        interrupt = None
         try:
             control = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
-            control.settimeout(5)
+            with self.lock:
+                self._connecting.add(control)
             try:
+                remaining = max(0.1, deadline - time.monotonic())
+                control.settimeout(remaining)
+                self._apply_socket_security(control, security)
                 control.connect((address, 17))
+                control.settimeout(None)
             except Exception:
-                control.close()
+                with self.lock:
+                    self._connecting.discard(control)
+                self._close_channel(control)
+                control = None
                 raise
-            control.settimeout(None)
-            self.accept_control(address, control, generation)
+            with self.lock:
+                self._connecting.discard(control)
+            self.accept_control(address, control, generation, origin='outbound')
+
+            if connected():
+                return
+
+            with self.lock:
+                current_control = self.control
+                control_owned = current_control is control
+                control_origin = self.control_origin
+                has_interrupt = self.interrupt is not None
+            if not control_owned:
+                # Inbound may have taken over control; if fully connected, we're done.
+                if connected():
+                    return
+                # If inbound control exists, do not attach an outbound interrupt to it.
+                if current_control is not None and control_origin != 'outbound':
+                    raise ConnectionError('Inbound control connection took over before outbound interrupt completed')
+                raise ConnectionError('Control connection was not accepted')
+
             interrupt = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
-            interrupt.settimeout(5)
+            with self.lock:
+                self._connecting.add(interrupt)
             try:
+                remaining = max(0.1, deadline - time.monotonic())
+                interrupt.settimeout(remaining)
+                self._apply_socket_security(interrupt, security)
                 interrupt.connect((address, 19))
             except Exception:
-                interrupt.close()
+                with self.lock:
+                    self._connecting.discard(interrupt)
+                self._close_channel(interrupt)
+                interrupt = None
                 raise
             with self.lock:
-                if generation != self.generation or self.control is not control:
-                    interrupt.close()
-                    raise ConnectionError('Control connection closed during switch')
-                if self.interrupt:
-                    self.interrupt.close()
-                interrupt.settimeout(0.2)
+                self._connecting.discard(interrupt)
+            with self.lock:
+                if generation != self.generation or not self._same_address(self.target, address):
+                    self._close_channel(interrupt)
+                    raise ConnectionError('Connection attempt was superseded')
+                if self.control is not control:
+                    self._close_channel(interrupt)
+                    if self.control and self.interrupt:
+                        return
+                    raise ConnectionError('Control connection was replaced before interrupt completed')
+                # Do not replace an inbound interrupt with outbound interrupt.
+                if self.interrupt and self.interrupt_origin != 'outbound':
+                    self._close_channel(interrupt)
+                    if self.control and self.interrupt:
+                        return
+                    raise ConnectionError('Inbound interrupt connection took over before outbound interrupt completed')
+                if self.interrupt and self.interrupt is not interrupt:
+                    self._close_channel(self.interrupt)
+                interrupt.settimeout(0.5)
                 self.interrupt = interrupt
+                self.interrupt_origin = 'outbound'
+                self.error = ''
+            LOG.info('Connected outbound HID channels to %s', address)
         except Exception as exc:
-            self.disconnect()
-            self.error = str(exc)
-            LOG.warning('Connection to %s failed: %s', address, exc)
+            if connected():
+                LOG.info('Inbound connection completed while outbound connect was in progress for %s', address)
+                return
+            control_to_close = None
+            interrupt_to_close = None
+            with self.lock:
+                should_report = generation == self.generation and self._same_address(self.target, address)
+                if should_report:
+                    # Never tear down a connection we don't own. Inbound may have completed
+                    # with different channel objects.
+                    if self.control is control:
+                        self.control = None
+                        self.control_origin = None
+                        control_to_close = control
+                    if interrupt is not None and self.interrupt is interrupt:
+                        self.interrupt = None
+                        self.interrupt_origin = None
+                        interrupt_to_close = interrupt
+                    # If neither channel is ours but connection is not complete, record error
+                    # without bumping generation or closing someone else's channels.
+                    self.error = str(exc)
+            if control_to_close:
+                self._close_channel(control_to_close)
+            if interrupt_to_close:
+                self._close_channel(interrupt_to_close)
+            # Also close locally created sockets that never became current.
+            try:
+                if control is not None and control_to_close is not control:
+                    with self.lock:
+                        is_current = self.control is control
+                    if not is_current:
+                        self._close_channel(control)
+            except Exception:
+                pass
+            try:
+                if interrupt is not None and interrupt_to_close is not interrupt:
+                    with self.lock:
+                        is_current = self.interrupt is interrupt
+                    if not is_current:
+                        self._close_channel(interrupt)
+            except Exception:
+                pass
+            LOG.warning('Connection to %s failed (%s): %s', address, type(exc).__name__, exc)
+            raise
         finally:
             with self.lock:
-                self.outbound = False
+                if generation == self.generation and self._same_address(self.target, address):
+                    self.outbound = False
 
     def send(self, report):
         with self.lock:

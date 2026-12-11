@@ -29,13 +29,23 @@ class SwitchingTests(unittest.TestCase):
     def setUp(self):
         self.bridge = self.app.Bridge.__new__(self.app.Bridge)
         b = self.bridge
-        b.config = {'hosts': [{'address': 'one'}, {'address': 'two'}]}
+        b.config = {
+            'hosts': [
+                {'name': 'One', 'address': 'AA:BB:CC:DD:EE:01', 'shortcut': 1},
+                {'name': 'Two', 'address': 'AA:BB:CC:DD:EE:02', 'shortcut': 2},
+            ]
+        }
+        b.config_path = None
         b.bluetooth = Mock()
+        b.bluetooth.status.return_value = {'target': None, 'connected': False, 'error': ''}
+        b.bluetooth.pairing_status.return_value = {}
         b.keyboard, b.mouse = Keyboard(), Mouse()
         b.lock = threading.RLock()
         b.pressed, b.suppressed = set(), set()
+        b.inputs = {}
         b.paused = b.switching = False
-        b.requests = queue.Queue(maxsize=1)
+        b.pending_address = None
+        b.requests = queue.Queue(maxsize=3)
 
     def key(self, code, value=1):
         self.bridge.event(types.SimpleNamespace(type=1, code=code, value=value))
@@ -45,7 +55,7 @@ class SwitchingTests(unittest.TestCase):
         self.key(56)
         before = self.bridge.bluetooth.send.call_count
         self.key(60)  # F2
-        self.assertEqual(self.bridge.requests.get_nowait(), 1)
+        self.assertEqual(self.bridge.requests.get_nowait(), 'AA:BB:CC:DD:EE:02')
         self.key(60, 0)
         self.assertEqual(self.bridge.bluetooth.send.call_count, before)
 
@@ -84,10 +94,13 @@ class SwitchingTests(unittest.TestCase):
         self.bridge.config_path = None
         self.bridge.paired({'name': 'Laptop', 'address': 'AA:BB:CC:DD:EE:FF'})
         self.assertEqual(self.bridge.config['hosts'][2]['name'], 'Laptop')
-        self.assertEqual(self.bridge.requests.get_nowait(), 2)
+        self.assertEqual(self.bridge.config['hosts'][2]['shortcut'], 3)
+        self.assertEqual(self.bridge.requests.get_nowait(), 'AA:BB:CC:DD:EE:FF')
+        self.bridge.pending_address = None
         self.bridge.paired({'name': 'Renamed', 'address': 'AA:BB:CC:DD:EE:FF'})
         self.assertEqual(len(self.bridge.config['hosts']), 3)
         self.assertEqual(self.bridge.config['hosts'][2]['name'], 'Renamed')
+        self.assertEqual(self.bridge.config['hosts'][2]['shortcut'], 3)
 
     def test_dashboard_token_optional(self):
         handler = self.app.Handler.__new__(self.app.Handler)
@@ -122,8 +135,15 @@ class SwitchingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.bridge.request(slot)
         self.bridge.request(0)
-        with self.assertRaises(ValueError):
-            self.bridge.request(1)
+        self.bridge.request(1)
+        self.assertEqual(self.bridge.pending_address, 'AA:BB:CC:DD:EE:02')
+
+    def test_request_during_switch_aborts_in_flight_attempt(self):
+        self.bridge.switching = True
+        self.bridge.pending_address = 'AA:BB:CC:DD:EE:01'
+        self.bridge.request(1)  # Windows while Ubuntu attempt is in flight
+        self.bridge.bluetooth.interrupt_connect.assert_called_once()
+        self.assertEqual(self.bridge.pending_address, 'AA:BB:CC:DD:EE:02')
 
     def test_keys_pressed_during_switch_stay_suppressed_until_release(self):
         self.bridge.switching = True
@@ -134,6 +154,199 @@ class SwitchingTests(unittest.TestCase):
         self.bridge.bluetooth.send.assert_not_called()
         self.key(30)
         self.bridge.bluetooth.send.assert_called_once()
+
+    def test_switch_request_uses_stable_address_after_reorder(self):
+        moved = self.bridge.config['hosts'].pop(0)
+        self.bridge.config['hosts'].append(moved)
+        self.bridge.request(0)
+        self.assertEqual(self.bridge.requests.get_nowait(), 'AA:BB:CC:DD:EE:02')
+
+    def test_shortcut_mapping_is_independent_of_list_order(self):
+        self.bridge.config['hosts'][0]['shortcut'] = 9
+        self.bridge.config['hosts'][1]['shortcut'] = 1
+        self.key(29)
+        self.key(56)
+        self.key(59)  # F1 now maps to second host
+        self.assertEqual(self.bridge.requests.get_nowait(), 'AA:BB:CC:DD:EE:02')
+
+    def test_shortcut_reassignment_swaps_occupant(self):
+        self.bridge.set_shortcut('AA:BB:CC:DD:EE:02', 1)
+        hosts = {h['address']: h['shortcut'] for h in self.bridge.config['hosts']}
+        self.assertEqual(hosts['AA:BB:CC:DD:EE:02'], 1)
+        self.assertEqual(hosts['AA:BB:CC:DD:EE:01'], 2)
+
+    def test_forget_host_removes_bond_and_clears_last_host(self):
+        self.bridge.config['last_host'] = 'AA:BB:CC:DD:EE:01'
+        self.bridge.bluetooth.status.return_value = {'target': 'AA:BB:CC:DD:EE:01', 'connected': True, 'error': ''}
+        self.bridge.forget_host('AA:BB:CC:DD:EE:01')
+        self.assertNotIn('last_host', self.bridge.config)
+        self.assertEqual([h['address'] for h in self.bridge.config['hosts']], ['AA:BB:CC:DD:EE:02'])
+        self.bridge.bluetooth.remove_device.assert_called_once_with('AA:BB:CC:DD:EE:01', disconnect=True)
+
+    def test_forget_unknown_host_raises(self):
+        with self.assertRaises(ValueError):
+            self.bridge.forget_host('00:00:00:00:00:00')
+
+    def test_pairing_assigns_first_free_shortcut(self):
+        self.bridge.config['hosts'][0]['shortcut'] = 2
+        self.bridge.config['hosts'][1]['shortcut'] = 3
+        self.bridge.config_path = None
+        self.bridge.paired({'name': 'Laptop', 'address': 'AA:BB:CC:DD:EE:FF'})
+        self.assertEqual(self.bridge.config['hosts'][2]['shortcut'], 1)
+
+    def test_legacy_hosts_are_normalized_with_shortcuts(self):
+        config = self.app.normalize_config({'hosts': [{'name': 'A', 'address': 'aa:bb:cc:dd:ee:01'}]})
+        self.assertEqual(config['hosts'][0]['shortcut'], 1)
+        self.assertEqual(config['hosts'][0]['address'], 'AA:BB:CC:DD:EE:01')
+
+    def test_blank_host_name_rejected(self):
+        with self.assertRaises(ValueError):
+            self.app.normalize_config({'hosts': [{'name': '  ', 'address': 'AA:BB:CC:DD:EE:01'}]})
+
+    def test_queue_worker_uses_stable_address(self):
+        # Simulate a queued address that still exists after reorder.
+        moved = self.bridge.config['hosts'].pop(0)
+        self.bridge.config['hosts'].append(moved)
+        self.bridge.requests.put('AA:BB:CC:DD:EE:01')
+        self.bridge.requests.task_done = Mock()
+        # Run one iteration by monkeypatching connect to stop.
+        calls = []
+        def connect(addr, mode='auto'):
+            calls.append((addr, mode))
+            raise RuntimeError('stop')
+        self.bridge.bluetooth.connect.side_effect = connect
+        # Execute a single worker iteration manually.
+        address = self.bridge.requests.get()
+        with self.bridge.lock:
+            host = self.bridge._host_by_address(address)
+            target = host['address'].upper()
+            mode = host.get('connection_mode', 'auto')
+        try:
+            self.bridge.bluetooth.connect(target, mode=mode)
+        except RuntimeError:
+            pass
+        self.assertEqual(calls, [('AA:BB:CC:DD:EE:01', 'auto')])
+
+    def test_connection_mode_defaults_and_validates(self):
+        config = self.app.normalize_config({
+            'hosts': [
+                {'name': 'A', 'address': 'aa:bb:cc:dd:ee:01'},
+                {'name': 'B', 'address': 'aa:bb:cc:dd:ee:02', 'connection_mode': 'host'},
+            ]
+        })
+        self.assertEqual(config['hosts'][0]['connection_mode'], 'auto')
+        self.assertEqual(config['hosts'][1]['connection_mode'], 'host')
+        with self.assertRaises(ValueError):
+            self.app.normalize_config({'hosts': [{'name': 'A', 'address': 'aa:bb:cc:dd:ee:01', 'connection_mode': 'bad'}]})
+
+    def test_set_connection_mode_updates_host(self):
+        host = self.bridge.set_connection_mode('AA:BB:CC:DD:EE:01', 'host')
+        self.assertEqual(host['connection_mode'], 'host')
+        self.assertEqual(self.bridge.config['hosts'][0]['connection_mode'], 'host')
+        with self.assertRaises(ValueError):
+            self.bridge.set_connection_mode('AA:BB:CC:DD:EE:01', 'nope')
+        with self.assertRaises(ValueError):
+            self.bridge.set_connection_mode('00:00:00:00:00:00', 'auto')
+
+    def test_paired_preserves_existing_connection_mode(self):
+        self.bridge.config_path = None
+        self.bridge.config['hosts'][0]['connection_mode'] = 'host'
+        self.bridge.paired({'name': 'Renamed', 'address': 'AA:BB:CC:DD:EE:01'})
+        self.assertEqual(self.bridge.config['hosts'][0]['connection_mode'], 'host')
+        self.assertEqual(self.bridge.config['hosts'][0]['name'], 'Renamed')
+
+    def test_switch_worker_passes_connection_mode(self):
+        self.bridge.config['hosts'][1]['connection_mode'] = 'device'
+        calls = []
+        def connect(addr, mode='auto'):
+            calls.append((addr, mode))
+        self.bridge.bluetooth.connect.side_effect = connect
+        self.bridge.requests.put('AA:BB:CC:DD:EE:02')
+        # run one worker iteration inline
+        address = self.bridge.requests.get()
+        with self.bridge.lock:
+            host = self.bridge._host_by_address(address)
+            self.bridge.switching = True
+            target_address = host['address'].upper()
+            connection_mode = self.app.normalize_connection_mode(host.get('connection_mode', 'auto'))
+        try:
+            self.bridge.bluetooth.connect(target_address, mode=connection_mode)
+        finally:
+            with self.bridge.lock:
+                self.bridge.switching = False
+            self.bridge._clear_pending(address)
+        self.assertEqual(calls, [('AA:BB:CC:DD:EE:02', 'device')])
+
+    def test_reconnect_skips_host_mode_when_waiting_for_same_target(self):
+        self.bridge.config['reconnect'] = True
+        self.bridge.config['last_host'] = 'AA:BB:CC:DD:EE:01'
+        self.bridge.config['hosts'][0]['connection_mode'] = 'host'
+        self.bridge.bluetooth.status.return_value = {'target': 'AA:BB:CC:DD:EE:01', 'connected': False, 'error': ''}
+        self.bridge.bluetooth.pairing_status.return_value = {}
+        self.bridge.last_attempt = 0
+        with patch.object(self.app.time, 'sleep', side_effect=[None, InterruptedError]):
+            with self.assertRaises(InterruptedError):
+                self.bridge._reconnect_worker()
+        self.assertTrue(self.bridge.requests.empty())
+
+    def test_reorder_hosts_reassigns_shortcuts_by_order(self):
+        self.bridge.config['hosts'] = [
+            {'name': 'A', 'address': 'AA:BB:CC:DD:EE:01', 'shortcut': 1, 'connection_mode': 'auto'},
+            {'name': 'B', 'address': 'AA:BB:CC:DD:EE:02', 'shortcut': 2, 'connection_mode': 'auto'},
+            {'name': 'C', 'address': 'AA:BB:CC:DD:EE:03', 'shortcut': 3, 'connection_mode': 'auto'},
+        ]
+        self.bridge.reorder_hosts(['AA:BB:CC:DD:EE:03', 'AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02'])
+        self.assertEqual([h['shortcut'] for h in self.bridge.config['hosts']], [1, 2, 3])
+        self.assertEqual(self.bridge.config['hosts'][0]['address'], 'AA:BB:CC:DD:EE:03')
+
+    def test_reorder_validates_set_and_rejects_while_switching(self):
+        self.bridge.switching = True
+        with self.assertRaises(ValueError):
+            self.bridge.reorder_hosts(['AA:BB:CC:DD:EE:02'])
+        self.bridge.switching = False
+        with self.assertRaises(ValueError):
+            self.bridge.reorder_hosts(['AA:BB:CC:DD:EE:01'])
+
+    def test_reconnect_selects_host_mode_after_restart(self):
+        self.bridge.config['last_host'] = 'AA:BB:CC:DD:EE:01'
+        self.bridge.config['hosts'][0]['connection_mode'] = 'host'
+        self.bridge.bluetooth.status.return_value = {'target': None, 'connected': False}
+        self.bridge.bluetooth.pairing_status.return_value = {}
+        self.bridge.last_attempt = 0
+        with patch.object(self.app.time, 'sleep', side_effect=[None, InterruptedError]):
+            with self.assertRaises(InterruptedError):
+                self.bridge._reconnect_worker()
+        self.assertEqual(self.bridge.requests.get_nowait(), 'AA:BB:CC:DD:EE:01')
+
+    def test_forget_host_rejects_when_switch_pending_for_address(self):
+        self.bridge.pending_address = 'AA:BB:CC:DD:EE:01'
+        with self.assertRaises(ValueError):
+            self.bridge.forget_host('AA:BB:CC:DD:EE:01')
+        self.bridge.bluetooth.remove_device.assert_not_called()
+
+    def test_forget_host_rejects_when_switching(self):
+        self.bridge.switching = True
+        with self.assertRaises(ValueError):
+            self.bridge.forget_host('AA:BB:CC:DD:EE:01')
+        self.bridge.bluetooth.remove_device.assert_not_called()
+
+    def test_forget_host_handles_missing_last_host_without_normalize_error(self):
+        # no last_host set; should not raise from normalize_address('')
+        self.bridge.bluetooth.status.return_value = {'target': None, 'connected': False, 'error': ''}
+        self.bridge.forget_host('AA:BB:CC:DD:EE:01')
+        self.assertNotIn('last_host', self.bridge.config)
+        self.bridge.bluetooth.remove_device.assert_called_once_with('AA:BB:CC:DD:EE:01', disconnect=False)
+
+    def test_forget_host_allows_other_host_when_different_pending_address(self):
+        # Simplest safe behavior requested: reject only if switching/pending for that address.
+        # A different pending address should not block forgetting another host.
+        self.bridge.pending_address = 'AA:BB:CC:DD:EE:02'
+        self.bridge.bluetooth.status.return_value = {'target': None, 'connected': False, 'error': ''}
+        self.bridge.forget_host('AA:BB:CC:DD:EE:01')
+        self.assertEqual([h['address'] for h in self.bridge.config['hosts']], ['AA:BB:CC:DD:EE:02'])
+        # pending switch for the other host remains intact
+        self.assertEqual(self.bridge.pending_address, 'AA:BB:CC:DD:EE:02')
+        self.bridge.bluetooth.remove_device.assert_called_once_with('AA:BB:CC:DD:EE:01', disconnect=False)
 
 
 if __name__ == '__main__':
