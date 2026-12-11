@@ -15,13 +15,18 @@ jobs:
       - name: Clone repository
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
         run: |
-          git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
-          cd repo
-          git fetch --depth=1 origin "$GITHUB_SHA"
-          git checkout --detach "$GITHUB_SHA"
-      - name: Run checks
-        working-directory: repo
+          git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          # push: the clone already points at the pushed commit on main.
+          # pull_request: fetch the merge ref by name (never by raw SHA).
+          case "$REF" in
+            refs/pull/*)
+              git fetch --depth 1 origin "$REF"
+              git checkout --detach FETCH_HEAD
+              ;;
+          esac
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
