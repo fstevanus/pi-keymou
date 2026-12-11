@@ -328,11 +328,20 @@ class BluetoothLogicTests(unittest.TestCase):
         listener = FakeSocket()
         bt.listener = listener
         # emulate the code path: security then bind/listen
-        bt._apply_socket_security(bt.listener, bt.security)
+        # (stub AF_BLUETOOTH for CI images whose CPython omits it)
+        had_af = hasattr(socket, 'AF_BLUETOOTH')
+        af_value = getattr(socket, 'AF_BLUETOOTH', None)
+        if not had_af:
+            socket.AF_BLUETOOTH = 31
+        try:
+            bt._apply_socket_security(bt.listener, bt.security)
+        finally:
+            if not had_af:
+                del socket.AF_BLUETOOTH
         bt.listener.bind((bt.address, 19))
         bt.listener.listen(2)
-        self.assertEqual(listener.sockopts[0][0], getattr(self.btmod.socket, 'SOL_BLUETOOTH', 274))
-        self.assertEqual(listener.sockopts[0][1], getattr(self.btmod.socket, 'BT_SECURITY', 4))
+        self.assertEqual(listener.sockopts[0][0], self.btmod.SOL_BLUETOOTH)
+        self.assertEqual(listener.sockopts[0][1], self.btmod.BT_SECURITY)
         self.assertEqual(listener.bound, (bt.address, 19))
         self.assertEqual(listener.listen_backlog, 2)
 
