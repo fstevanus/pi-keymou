@@ -2,6 +2,8 @@
 
 **A headless Raspberry Pi USB-to-Bluetooth keyboard and mouse bridge.**
 
+[![Tests](https://github.com/fstevanus/pi-keymou/actions/workflows/tests.yml/badge.svg)](https://github.com/fstevanus/pi-keymou/actions/workflows/tests.yml)
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 Plug a keyboard and mouse into a Raspberry Pi, pair computers with the Pi, and select a computer using a shortcut or local web dashboard. No desktop is needed on the Pi, and no Keymou client application is required on the computers.
