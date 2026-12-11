@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private)
+    url: https://github.com/fstevanus/pi-keymou/security/advisories/new
+    about: Report a suspected security issue privately. If private reporting is unavailable, open a minimal public issue requesting a private contact channel without sensitive details.
+  - name: Setup and troubleshooting
+    url: https://github.com/fstevanus/pi-keymou#verification-and-troubleshooting
+    about: Check the README for setup, verification, and troubleshooting before filing an issue.

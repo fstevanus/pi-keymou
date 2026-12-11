@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keymou</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#e8eef6;background:#101722;color-scheme:dark}body{max-width:760px;margin:6vh auto;padding:24px}h1{font-size:2.5rem;margin-bottom:4px}p{color:#abbace;line-height:1.6}section{background:#1b2636;padding:24px;border-radius:16px;margin:20px 0}label{display:block;margin-bottom:8px}input{box-sizing:border-box;width:100%;padding:12px;border:1px solid #506179;border-radius:8px;background:#111b29}button{padding:12px 18px;border:1px solid #51647d;border-radius:10px;background:#273951;color:inherit;cursor:pointer;font:inherit;margin:8px 8px 0 0}button:hover{background:#395472}button:disabled{opacity:.5;cursor:wait}.active{border-color:#75dfb7;background:#1b4b43}#hosts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}#hosts button{text-align:left;min-height:100px;margin:0}small{display:block;color:#b2c1d4;margin-top:8px}#error{color:#ffa9a9;min-height:1.5em}code{color:#8ce5c4}#status{color:#8ce5c4}footer{font-size:.9rem;color:#a0b0c6}
+#pairing{margin-top:16px;padding-top:16px;border-top:1px solid #33465f}#pairing[hidden]{display:none}#pairing-status{color:#d7e6f8;margin:0 0 8px 0}#pairing-pending{margin-top:12px;padding:12px;border:1px solid #506179;border-radius:10px;background:#132033}#pairing-pending[hidden]{display:none}#pairing-passkey{font-size:1.4rem;letter-spacing:.08em;color:#8ce5c4;margin:8px 0}#pairing-passkey[hidden]{display:none}#pairing-entry{margin-top:8px}#pairing-entry[hidden]{display:none}.muted{color:#a8b8ca}
+</style></head><body>
+<h1>Keymou</h1><p>One keyboard and mouse. Choose your computer.</p>
+<section id="login"><label for="token">Dashboard token</label><input id="token" type="password" autocomplete="off" placeholder="Token from /etc/keymou.json"><button id="unlock">Connect dashboard</button><small>The token stays in this tab’s memory.</small></section>
+<section><div id="status" role="status">Connect to see your devices</div><p id="inputs"></p><div id="hosts"></div><button id="pause" disabled>Pause input</button><button id="refresh">Refresh</button><button id="pair" disabled>Pair a new computer</button>
+<div id="pairing" hidden>
+  <p id="pairing-status"></p>
+  <button id="pair-cancel" hidden>Cancel pairing</button>
+  <div id="pairing-pending" hidden>
+    <p id="pairing-pending-title"></p>
+    <p id="pairing-pending-detail" class="muted"></p>
+    <div id="pairing-passkey" hidden></div>
+    <div id="pairing-entry" hidden>
+      <label for="pairing-passkey-input">Passkey (if required)</label>
+      <input id="pairing-passkey-input" type="text" autocomplete="off" inputmode="numeric" placeholder="Enter passkey">
+    </div>
+    <div id="pairing-actions">
+      <button id="pair-accept">Accept</button>
+      <button id="pair-reject">Reject</button>
+    </div>
+  </div>
+</div>
+</section>
+<p id="error" role="alert"></p><footer><code>Ctrl + Alt + F1 / F2</code> selects a computer.<br><code>Ctrl + Alt + Esc</code> pauses or resumes input forwarding. Switching may take several seconds.</footer>
+<script>
+let token='', pending=false;
+const $=id=>document.getElementById(id);
+function show(el, on){el.hidden=!on;}
+function pick(obj, keys){if(!obj||typeof obj!=='object')return undefined;for(const k of keys){if(obj[k]!==undefined&&obj[k]!==null)return obj[k];}return undefined;}
+function pairingInfo(s){
+  const p=s&&typeof s.pairing==='object'?s.pairing:null;
+  if(!p) return {active:false,remaining:null,pending:null};
+  const active=!!(pick(p,['active','enabled','scanning','started','in_progress','inProgress']) ?? false);
+  const remainingRaw=pick(p,['remaining','remaining_seconds','seconds_remaining','timeout_remaining','time_left','secondsLeft','seconds_left']);
+  const remaining=typeof remainingRaw==='number'&&isFinite(remainingRaw)?Math.max(0,Math.ceil(remainingRaw)):null;
+  let pending=pick(p,['pending','request','confirmation','prompt']);
+  if(pending===false) pending=null;
+  if(pending&&typeof pending!=='object') pending={detail:String(pending)};
+  return {active,remaining,pending};
+}
+function pendingDevice(p){
+  if(!p) return 'Unknown device';
+  const dev=pick(p,['device','peer','remote']) ;
+  const name=(dev&&typeof dev==='object'&&pick(dev,['name','alias'])) || pick(p,['name','device_name','deviceName','alias']);
+  const addr=(dev&&typeof dev==='object'&&pick(dev,['address','addr'])) || pick(p,['address','addr','mac']);
+  if(name&&addr) return String(name)+' ('+String(addr)+')';
+  return String(name||addr||'Unknown device');
+}
+function pendingType(p){
+  if(!p) return '';
+  const t=pick(p,['type','kind','method','request_type','requestType']);
+  return t?String(t).toLowerCase():'';
+}
+function pendingPasskey(p){
+  if(!p) return null;
+  const v=pick(p,['passkey','pin','code','passcode','pincode']);
+  return (v===undefined||v===null||v==='')?null:String(v);
+}
+async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});let data={};try{data=await r.json();}catch(_){data={error:'Invalid server response'};}if(!r.ok)throw Error(data.error||('Request failed ('+r.status+')'));return data;}
+function renderPairing(s){
+  const info=pairingInfo(s);
+  const has=!!(s&&s.pairing&&typeof s.pairing==='object');
+  show($('pairing'), !!(info.active || info.pending || has));
+  $('pairing-status').textContent='';
+  show($('pair-cancel'), info.active || !!info.pending);
+  if(info.active){
+    $('pairing-status').textContent='Pairing mode is on. Put your computer in Bluetooth add-device mode.'+(info.remaining!==null?' Time left: '+info.remaining+'s.':'');
+  } else if(info.pending){
+    $('pairing-status').textContent='Pairing request needs review.';
+  } else if(has){
+    $('pairing-status').textContent='Pairing is not active.';
+  }
+  const display=s?.pairing?.display;
+  if(display) $('pairing-status').textContent += ' Enter this code on '+(display.name||display.address||'the computer')+': '+display.value;
+  const p=info.pending;
+  show($('pairing-pending'), !!p);
+  if(p){
+    const t=pendingType(p);
+    const device=pendingDevice(p);
+    $('pairing-pending-title').textContent='Pairing request: '+device;
+    const detailParts=[];
+    if(t) detailParts.push('Type: '+t);
+    const detail=pick(p,['detail','message','hint']);
+    if(detail) detailParts.push(String(detail));
+    detailParts.push('Review before accepting.');
+    $('pairing-pending-detail').textContent=detailParts.join(' ');
+    const passkey=pendingPasskey(p);
+    show($('pairing-passkey'), passkey!==null);
+    if(passkey!==null) $('pairing-passkey').textContent='Passkey: '+passkey;
+    const needsEntry=t.includes('passkey')||t.includes('pin')||t.includes('keyboard')||t.includes('enter');
+    show($('pairing-entry'), needsEntry);
+    if(!needsEntry) $('pairing-passkey-input').value='';
+  } else {
+    $('pairing-pending-title').textContent='';
+    $('pairing-pending-detail').textContent='';
+    show($('pairing-passkey'), false);
+    $('pairing-passkey').textContent='';
+    show($('pairing-entry'), false);
+  }
+}
+async function refresh(){if(pending)return;pending=true;try{const s=await api('status');$('login').hidden=true;$('status').textContent=s.switching?'Switching computer…':s.paused?'Input paused':s.connected?'Connected to '+(s.hosts.find(h=>h.address.toUpperCase()===s.target)?.name||s.target):'Bluetooth disconnected';$('inputs').textContent=s.inputs.length?'USB devices: '+s.inputs.join(', '):'Plug a USB keyboard and mouse into the Pi.';$('hosts').replaceChildren();s.hosts.forEach((h,i)=>{const b=document.createElement('button');b.textContent=h.name;const hint=document.createElement('small');hint.textContent='Ctrl + Alt + F'+(i+1);b.append(hint);b.disabled=s.switching;if(s.connected&&h.address.toUpperCase()===s.target)b.className='active';b.onclick=()=>action('switch',{slot:i});$('hosts').append(b);});$('pause').disabled=false;$('pause').textContent=s.paused?'Resume input':'Pause input';const pinfo=pairingInfo(s);$('pair').disabled=!!s.switching||pinfo.active||!!pinfo.pending;renderPairing(s);$('error').textContent=s.error||'';}catch(e){$('error').textContent=e.message;$('login').hidden=false;}finally{pending=false;}}
+async function action(path,body){try{await api(path,body);await refresh();}catch(e){$('error').textContent=e.message;}}
+$('unlock').onclick=()=>{token=$('token').value;$('token').value='';refresh();};$('token').onkeydown=e=>{if(e.key==='Enter')$('unlock').click();};$('pause').onclick=()=>action('pause',{});$('refresh').onclick=refresh;
+$('pair').onclick=()=>action('pair/start',{});
+$('pair-cancel').onclick=()=>action('pair/stop',{});
+$('pair-accept').onclick=()=>{const body={accept:true};const v=$('pairing-passkey-input').value.trim();if(v) body.passkey=v;action('pair/answer',body);};
+$('pair-reject').onclick=()=>action('pair/answer',{accept:false});
+$('login').hidden=true;
+refresh();
+setInterval(refresh,2000);
+</script></body></html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=Keymou USB to Bluetooth keyboard and mouse
+Requires=bluetooth.service
+After=bluetooth.service network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/keymou
+ExecStart=/usr/bin/python3 -m keymou.app --config /etc/keymou.json
+Restart=on-failure
+RestartSec=5
+User=root
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

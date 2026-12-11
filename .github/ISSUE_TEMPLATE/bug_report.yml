@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a problem with Keymou.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Keymou is a hardware prototype; clear reproduction details and logs help a lot.
+        **Do not include private information** (Bluetooth addresses, local IPs, hostnames, tokens, passwords, or personal names). Redact logs before posting.
+        For security-sensitive issues, do **not** use this form — see [SECURITY.md](https://github.com/fstevanus/pi-keymou/blob/main/SECURITY.md).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before opening
+      options:
+        - label: I checked the README troubleshooting/setup notes and searched existing issues.
+          required: true
+        - label: I removed/redacted private information from logs and screenshots.
+          required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+      placeholder: Expected..., but...
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact steps, dashboard actions, or key/mouse sequence.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: Relevant output from `journalctl -u keymou -f` / `journalctl -u bluetooth ...` or test output. Redact private identifiers.
+      render: text
+  - type: input
+    id: pi
+    attributes:
+      label: Raspberry Pi / OS / BlueZ
+      placeholder: "Pi 3, Raspberry Pi OS Lite Bookworm, BlueZ x.y"
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host computer OS
+      placeholder: "Ubuntu 24.04 / Windows 11"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pairing / agent / dashboard
+        - Bluetooth HID connection
+        - Keyboard input
+        - Mouse input
+        - Switching / pause
+        - Install / systemd / config
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Hardware details (keyboard/mouse model), whether it worked before, or workarounds tried.

@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an improvement to Keymou.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keymou is intentionally small and hardware-focused. Please describe the problem you want to solve.
+        Do not include private information (addresses, tokens, passwords, or personal names).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before opening
+      options:
+        - label: I checked the README and searched existing issues.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is the use case or limitation?
+      placeholder: I'd like to..., but currently...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What would you like to happen? Keep scope concrete.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / workarounds
+      description: Anything you tried or considered instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pairing / dashboard
+        - Bluetooth compatibility
+        - Input support
+        - Configuration / deployment
+        - Documentation / testing
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Hardware/OS details if relevant. Redact private information.
