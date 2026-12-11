@@ -565,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def lcd_status_lines(status):
     """Map bridge status to the two 16-column LCD lines."""
-    line1 = time.strftime('%a %d %H:%M:%S')
+    line1 = time.strftime('%d/%m ') + time.strftime('%a') + time.strftime(' %H:%M')
     host = next((h for h in status.get('hosts', []) if h.get('address', '').upper() == (status.get('target') or '').upper()), None)
     name = (host or {}).get('name')
     if status.get('switching'):

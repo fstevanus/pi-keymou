@@ -34,9 +34,9 @@ class LcdStatusTests(unittest.TestCase):
         base.update(kwargs)
         return base
 
-    def test_line1_is_time(self):
+    def test_line1_format(self):
         import time as time_module
-        expected = time_module.strftime('%a %d %H:%M:%S')
+        expected = time_module.strftime('%d/%m %a %H:%M')
         line1, _ = self.app.lcd_status_lines(self.status())
         self.assertEqual(line1, expected)
 
