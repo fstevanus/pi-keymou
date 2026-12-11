@@ -1,0 +1,32 @@
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Hardware-independent tests
+        run: python -m unittest discover -s tests -v
+      - name: Compile Python
+        run: python -m compileall -q keymou
+      - name: Validate example configuration
+        run: python -m json.tool config.example.json > /dev/null
+      - name: Check dashboard JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path('keymou/dashboard.html').read_text()
+          Path('/tmp/keymou-dashboard.js').write_text(html.split('<script>')[1].split('</script>')[0])
+          PY
+          node --check /tmp/keymou-dashboard.js
