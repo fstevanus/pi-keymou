@@ -15,7 +15,7 @@ from pathlib import Path
 from evdev import InputDevice, ecodes as E, list_devices
 
 from .bluetooth import Bluetooth
-from .hid import Keyboard, KeyboardRolloverError, Mouse
+from .hid import CONSUMER_KEY_BITS, ConsumerControl, Keyboard, KeyboardRolloverError, Mouse
 
 LOG = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ class Bridge:
         self.config = normalize_config(config)
         self.config_path = Path(config_path) if config_path else None
         self.bluetooth = Bluetooth(self.config.get('adapter', 'hci0'))
-        self.keyboard, self.mouse = Keyboard(), Mouse()
+        self.keyboard, self.consumer, self.mouse = Keyboard(), ConsumerControl(), Mouse()
         self.lock = threading.RLock()
         self.pressed = set()
         self.suppressed = set()
@@ -308,6 +308,7 @@ class Bridge:
 
     def release(self):
         self.bluetooth.send(self.keyboard.release_all())
+        self.bluetooth.send(self.consumer.release_all())
         self.bluetooth.send(self.mouse.release_all())
 
     def _switch_worker(self):
@@ -378,7 +379,12 @@ class Bridge:
                         self.suppressed.add(event.code)
                     return
                 try:
-                    report = self.mouse.button(event.code, event.value) if event.code >= E.BTN_MOUSE else self.keyboard.press(event.code, event.value)
+                    if event.code >= E.BTN_MOUSE:
+                        report = self.mouse.button(event.code, event.value)
+                    else:
+                        report = self.consumer.press(event.code, event.value)
+                        if report is None:
+                            report = self.keyboard.press(event.code, event.value)
                     self.bluetooth.send(report)
                 except KeyboardRolloverError:
                     self.release()
@@ -453,7 +459,8 @@ class Bridge:
                 device = InputDevice(path)
                 capabilities = device.capabilities()
                 keys = capabilities.get(E.EV_KEY, [])
-                is_input = E.KEY_A in keys or E.BTN_LEFT in keys
+                is_input = E.KEY_A in keys or E.BTN_LEFT in keys or any(
+                    code in CONSUMER_KEY_BITS for code in keys)
                 # Automatic mode captures USB only. Explicit paths support other buses.
                 if not is_input or (not selected and device.info.bustype != E.BUS_USB):
                     device.close()
