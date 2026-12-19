@@ -11,6 +11,8 @@ from keymou.hid import (
     HID_DESCRIPTOR,
     KEYBOARD_REPORT_ID,
     MOUSE_REPORT_ID,
+    CONSUMER_REPORT_ID,
+    ConsumerControl,
     Keyboard,
     Mouse,
     KeyboardRolloverError,
@@ -34,6 +36,7 @@ from keymou.hid import (
     KEY_UP,
     KEY_GRAVE,
     KEY_102ND,
+    KEY_PLAY,
     BTN_LEFT,
     BTN_RIGHT,
     BTN_SIDE,
@@ -46,6 +49,8 @@ class TestHIDDescriptor(unittest.TestCase):
         # Report ID markers for keyboard and mouse.
         self.assertIn(bytes([0x85, KEYBOARD_REPORT_ID]), HID_DESCRIPTOR)
         self.assertIn(bytes([0x85, MOUSE_REPORT_ID]), HID_DESCRIPTOR)
+        self.assertIn(bytes([0x85, CONSUMER_REPORT_ID]), HID_DESCRIPTOR)
+        self.assertIn(bytes([0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01]), HID_DESCRIPTOR)
         # Keyboard application and mouse application usages.
         self.assertIn(bytes([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01]), HID_DESCRIPTOR)
         self.assertIn(bytes([0x05, 0x01, 0x09, 0x02, 0xA1, 0x01]), HID_DESCRIPTOR)
@@ -133,6 +138,29 @@ class TestKeyboard(unittest.TestCase):
         self.assertEqual(kb.press(KEY_ENTER, 1)[4], 0x28)
         kb.press(KEY_ENTER, 0)
         self.assertEqual(kb.press(KEY_1, 1)[4], 0x1E)
+
+
+class TestConsumerControl(unittest.TestCase):
+    def test_play_key_press_and_release(self):
+        consumer = ConsumerControl()
+        self.assertEqual(consumer.press(KEY_PLAY, 1), bytes([0xA1, 0x03, 0x80, 0x00]))
+        self.assertEqual(consumer.press(KEY_PLAY, 0), bytes([0xA1, 0x03, 0x00, 0x00]))
+
+    def test_media_keys_use_consumer_control_report_and_release(self):
+        from keymou.hid import KEY_MUTE, KEY_VOLUMEUP, KEY_NEXTSONG, KEY_PLAYPAUSE
+        consumer = ConsumerControl()
+        self.assertEqual(consumer.press(KEY_MUTE, 1), bytes([0xA1, 0x03, 0x01, 0x00]))
+        self.assertEqual(consumer.press(KEY_VOLUMEUP, 1), bytes([0xA1, 0x03, 0x03, 0x00]))
+        self.assertEqual(consumer.press(KEY_NEXTSONG, 1), bytes([0xA1, 0x03, 0x0B, 0x00]))
+        self.assertEqual(consumer.press(KEY_PLAYPAUSE, 1), bytes([0xA1, 0x03, 0x4B, 0x00]))
+        self.assertIsNone(consumer.press(KEY_PLAYPAUSE, 2))
+        self.assertEqual(consumer.press(KEY_VOLUMEUP, 0), bytes([0xA1, 0x03, 0x49, 0x00]))
+        self.assertEqual(consumer.release_all(), bytes([0xA1, 0x03, 0x00, 0x00]))
+
+    def test_unknown_consumer_key_is_ignored(self):
+        consumer = ConsumerControl()
+        self.assertIsNone(consumer.press(9999, 1))
+        self.assertIsNone(consumer.press(9999, 0))
 
 
 class TestMouse(unittest.TestCase):

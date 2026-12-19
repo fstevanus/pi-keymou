@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from keymou.hid import Keyboard, Mouse
+from keymou.hid import ConsumerControl, Keyboard, Mouse
 
 
 class SwitchingTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class SwitchingTests(unittest.TestCase):
         b.bluetooth = Mock()
         b.bluetooth.status.return_value = {'target': None, 'connected': False, 'error': ''}
         b.bluetooth.pairing_status.return_value = {}
-        b.keyboard, b.mouse = Keyboard(), Mouse()
+        b.keyboard, b.consumer, b.mouse = Keyboard(), ConsumerControl(), Mouse()
         b.lock = threading.RLock()
         b.pressed, b.suppressed = set(), set()
         b.inputs = {}
@@ -49,6 +49,13 @@ class SwitchingTests(unittest.TestCase):
 
     def key(self, code, value=1):
         self.bridge.event(types.SimpleNamespace(type=1, code=code, value=value))
+
+    def test_media_keys_forward_as_consumer_control_reports(self):
+        self.key(115)  # Volume up
+        self.key(115, 0)
+        reports = [call.args[0] for call in self.bridge.bluetooth.send.call_args_list]
+        self.assertEqual(reports, [bytes([0xA1, 0x03, 0x02, 0x00]),
+                                   bytes([0xA1, 0x03, 0x00, 0x00])])
 
     def test_switch_chord_consumes_function_key(self):
         self.key(29)

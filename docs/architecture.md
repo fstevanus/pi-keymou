@@ -3,8 +3,8 @@
 ## Data path
 
 1. `keymou/app.py` discovers evdev devices and grabs them exclusively.
-2. Keyboard events update a six-key HID report; queued relative mouse axes are combined before transmission. Click boundaries flush movement first.
-3. `keymou/hid.py` builds reports and the matching keyboard/mouse HID descriptor without hardware dependencies.
+2. Keyboard events update a six-key HID report; consumer media keys use a separate Consumer Control report; queued relative mouse axes are combined before transmission. Click boundaries flush movement first.
+3. `keymou/hid.py` builds reports and the matching keyboard, Consumer Control, and mouse HID descriptor without hardware dependencies.
 4. `keymou/bluetooth.py` registers a Classic HID SDP record through BlueZ and sends reports over L2CAP.
 
 BlueZ owns the HID control listener (PSM 17), while Keymou owns the interrupt listener (PSM 19). Outbound selection connects both channels. A GLib thread dispatches D-Bus callbacks; separate workers handle host switching, reconnection, and incoming interrupt connections. Locks and a generation counter protect transport changes. This remains prototype concurrency code, not a formal correctness guarantee.
@@ -43,7 +43,7 @@ Pairing status includes `active`, `seconds_left`, `message`, `pending`, and `dis
 
 - Six simultaneous non-modifier keys; rollover releases current state rather than implementing NKRO.
 - Keyboard LED output is acknowledged but not propagated to the physical keyboard.
-- No media keys, horizontal scrolling, clipboard, or display switching.
+- Horizontal scrolling, clipboard, and display switching are not supported.
 - Dropped input events trigger release handling; complete evdev state resynchronization is not implemented.
 - Multiple keyboards holding the same key are not independently tracked.
 - Some HID control requests and boot protocol are unsupported; interoperability needs more testing.

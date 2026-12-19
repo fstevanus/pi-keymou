@@ -32,7 +32,7 @@ Pairing is not the same as a working HID connection. The Bluetooth HID listener 
 
 ## Features
 
-- Classic Bluetooth HID keyboard and five-button mouse (not BLE).
+- Classic Bluetooth HID keyboard, common consumer media keys, and five-button mouse (not BLE).
 - Headless USB input capture with device hot-plug detection.
 - Local dashboard for host selection, pause/resume, and timed pairing.
 - Two-minute pairing window with confirmation/passkey prompts.
