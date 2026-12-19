@@ -36,6 +36,7 @@ from keymou.hid import (
     KEY_UP,
     KEY_GRAVE,
     KEY_102ND,
+    KEY_PLAY,
     BTN_LEFT,
     BTN_RIGHT,
     BTN_SIDE,
@@ -140,6 +141,11 @@ class TestKeyboard(unittest.TestCase):
 
 
 class TestConsumerControl(unittest.TestCase):
+    def test_play_key_press_and_release(self):
+        consumer = ConsumerControl()
+        self.assertEqual(consumer.press(KEY_PLAY, 1), bytes([0xA1, 0x03, 0x80, 0x00]))
+        self.assertEqual(consumer.press(KEY_PLAY, 0), bytes([0xA1, 0x03, 0x00, 0x00]))
+
     def test_media_keys_use_consumer_control_report_and_release(self):
         from keymou.hid import KEY_MUTE, KEY_VOLUMEUP, KEY_NEXTSONG, KEY_PLAYPAUSE
         consumer = ConsumerControl()
