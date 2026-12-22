@@ -191,7 +191,7 @@ Automatic device discovery captures USB devices exposing keyboard keys or a left
 ]
 ```
 
-Use `ls -l /dev/input/by-id/` to get real paths. Standard keyboard keys, modifiers, function keys, five mouse buttons, relative motion, and vertical scrolling are supported. Media keys, horizontal scrolling, keyboard LED feedback, and more than six simultaneous non-modifier keys are not supported. Use one physical keyboard and mouse; merging multiple keyboards holding the same key is not implemented.
+Use `ls -l /dev/input/by-id/` to get real paths. Standard keyboard keys, modifiers, function keys, media controls (mute, volume, play/pause, stop, next/previous track, play, pause, record, rewind, fast-forward, and eject), five mouse buttons, relative motion, and vertical scrolling are supported. Horizontal scrolling, keyboard LED feedback, and more than six simultaneous non-modifier keys are not supported. Use one physical keyboard and mouse; merging multiple keyboards holding the same key is not implemented.
 
 ## Verification and troubleshooting
 

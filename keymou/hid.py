@@ -1,7 +1,7 @@
 """Pure-Python HID report generation for Linux evdev input codes.
 
 This module does not import evdev or require any Bluetooth/hardware stack.
-It generates standard boot keyboard and mouse input reports with report IDs.
+It generates boot-keyboard, Consumer Control, and mouse input reports.
 """
 
 from __future__ import annotations
@@ -127,6 +127,17 @@ KEY_KPEQUAL = 117
 KEY_KPPLUSMINUS = 118
 KEY_PAUSE = 119
 KEY_KPCOMMA = 121
+KEY_EJECTCD = 161
+KEY_NEXTSONG = 163
+KEY_PLAYPAUSE = 164
+KEY_PREVIOUSSONG = 165
+KEY_STOPCD = 166
+KEY_RECORD = 167
+KEY_REWIND = 168
+KEY_PLAYCD = 200
+KEY_PLAY = 207
+KEY_PAUSECD = 201
+KEY_FASTFORWARD = 208
 KEY_HANGEUL = 122
 KEY_HANJA = 123
 KEY_YEN = 124
@@ -157,10 +168,11 @@ KEY_F24 = 194
 
 KEYBOARD_REPORT_ID = 1
 MOUSE_REPORT_ID = 2
+CONSUMER_REPORT_ID = 3
 
-# Standard boot keyboard + 5-button wheel mouse, both with report IDs.
-# Keyboard input report is 8 bytes (modifiers, reserved, 6 keycodes) prefixed by 0xA1 + report ID.
-# Mouse input report is 4 bytes (buttons, x, y, wheel) prefixed by 0xA1 + report ID.
+# Boot keyboard, Consumer Control, and 5-button wheel mouse HID reports.
+# Keyboard payload is 8 bytes; Consumer Control is 2 bytes; mouse is 4 bytes.
+# Each input report is prefixed by 0xA1 + its report ID.
 HID_DESCRIPTOR = bytes(
     [
         0x05, 0x01,  # Usage Page (Generic Desktop)
@@ -186,6 +198,32 @@ HID_DESCRIPTOR = bytes(
         0x19, 0x00,  #   Usage Minimum (0)
         0x29, 0x94,  #   Usage Maximum (148)
         0x81, 0x00,  #   Input (Data,Array) Key arrays (6 bytes)
+        0xC0,        # End Collection
+        0x05, 0x0C,  # Usage Page (Consumer)
+        0x09, 0x01,  # Usage (Consumer Control)
+        0xA1, 0x01,  # Collection (Application)
+        0x85, CONSUMER_REPORT_ID,  # Report ID (3)
+        0x15, 0x00,  #   Logical Minimum (0)
+        0x25, 0x01,  #   Logical Maximum (1)
+        0x09, 0xE2,  #   Usage (Mute)
+        0x09, 0xE9,  #   Usage (Volume Increment)
+        0x09, 0xEA,  #   Usage (Volume Decrement)
+        0x09, 0xB5,  #   Usage (Scan Next Track)
+        0x09, 0xB6,  #   Usage (Scan Previous Track)
+        0x09, 0xB7,  #   Usage (Stop)
+        0x09, 0xCD,  #   Usage (Play/Pause)
+        0x09, 0xB0,  #   Usage (Play)
+        0x09, 0xB1,  #   Usage (Pause)
+        0x09, 0xB2,  #   Usage (Record)
+        0x09, 0xB4,  #   Usage (Rewind)
+        0x09, 0xB3,  #   Usage (Fast Forward)
+        0x09, 0xB8,  #   Usage (Eject)
+        0x75, 0x01,  #   Report Size (1)
+        0x95, 0x0D,  #   Report Count (13)
+        0x81, 0x02,  #   Input (Data,Var,Abs) Consumer controls
+        0x75, 0x01,  #   Report Size (1)
+        0x95, 0x03,  #   Report Count (3)
+        0x81, 0x01,  #   Input (Const,Array,Abs) Padding to 16 bits
         0xC0,        # End Collection
         0x05, 0x01,  # Usage Page (Generic Desktop)
         0x09, 0x02,  # Usage (Mouse)
@@ -346,9 +384,6 @@ KEY_TO_HID = {
     KEY_F22: 0x71,
     KEY_F23: 0x72,
     KEY_F24: 0x73,
-    KEY_MUTE: 0x7F,
-    KEY_VOLUMEUP: 0x80,
-    KEY_VOLUMEDOWN: 0x81,
     KEY_KPCOMMA: 0x85,
     KEY_KPPLUSMINUS: 0x86,
     KEY_RO: 0x87,  # International1 (Ro)
@@ -363,6 +398,26 @@ KEY_TO_HID = {
     KEY_HIRAGANA: 0x93,  # Lang4
 }
 
+
+
+# Linux evdev media key -> bit position in the Consumer Control report.
+# The corresponding HID Consumer-page usages are declared in HID_DESCRIPTOR.
+CONSUMER_KEY_BITS = {
+    KEY_MUTE: 0,
+    KEY_VOLUMEUP: 1,
+    KEY_VOLUMEDOWN: 2,
+    KEY_NEXTSONG: 3,
+    KEY_PREVIOUSSONG: 4,
+    KEY_STOPCD: 5,
+    KEY_PLAYPAUSE: 6,
+    KEY_PLAYCD: 7,
+    KEY_PLAY: 7,
+    KEY_PAUSECD: 8,
+    KEY_RECORD: 9,
+    KEY_REWIND: 10,
+    KEY_FASTFORWARD: 11,
+    KEY_EJECTCD: 12,
+}
 
 
 MOUSE_BUTTON_MASKS = {
@@ -468,6 +523,39 @@ class Keyboard:
         """Release all keys/modifiers and return the resulting empty report."""
         self._modifiers = 0
         self._pressed.clear()
+        return self._report_bytes()
+
+
+@dataclass
+class ConsumerControl:
+    """State for HID Consumer Control media-key reports."""
+
+    _pressed: int = 0
+
+    def _report_bytes(self) -> bytes:
+        return bytes([0xA1, CONSUMER_REPORT_ID, self._pressed & 0xFF,
+                      (self._pressed >> 8) & 0xFF])
+
+    def press(self, code: int, value: int = 1) -> Optional[bytes]:
+        """Update a media key and return a report if its state changed."""
+        if not isinstance(code, int) or not isinstance(value, int):
+            raise TypeError("code and value must be ints")
+        if value not in (0, 1):
+            return None
+        bit = CONSUMER_KEY_BITS.get(code)
+        if bit is None:
+            return None
+        mask = 1 << bit
+        before = self._pressed
+        if value:
+            self._pressed |= mask
+        else:
+            self._pressed &= ~mask
+        return self._report_bytes() if self._pressed != before else None
+
+    def release_all(self) -> bytes:
+        """Release all held media keys."""
+        self._pressed = 0
         return self._report_bytes()
 
 

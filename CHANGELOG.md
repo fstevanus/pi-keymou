@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Consumer Control HID support for mute, volume, playback, track navigation, and other common media keys.
 - Explicit per-host shortcuts (F1–F10) with drag-and-drop dashboard reordering; shortcut follows card order.
 - Click-to-connect host cards and a Forget action for removing computers and revoking bonds.
 - Per-host connection modes: auto, host (“Wait for computer”), device (“Pi initiates”).
