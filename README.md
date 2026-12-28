@@ -46,12 +46,13 @@ Pairing is not the same as a working HID connection. The Bluetooth HID listener 
 
 You need a Raspberry Pi 3, a keyboard and mouse, Bluetooth on the target computer, and SSH access to the Pi. Ethernet is recommended to reduce Bluetooth/2.4 GHz Wi-Fi contention.
 
+Install the latest `.deb` from [Releases](https://github.com/fstevanus/pi-keymou/releases):
+
 ```sh
-git clone https://github.com/fstevanus/pi-keymou.git
-cd pi-keymou
+sudo apt install ./pi-keymou_VERSION_all.deb
 ```
 
-Follow the **[installation and pairing guide](docs/installation.md)**. It covers dependencies, BlueZ configuration, systemd setup, dashboard access, and recovery. This requires system configuration changes; there is intentionally no unattended installer.
+Or clone the repository and follow the **[installation and pairing guide](docs/installation.md)**. It also covers BlueZ configuration, dashboard access, recovery, and the manual source install.
 
 **Keep another working input device and SSH available during setup.** Keymou exclusively captures the selected USB input devices. Its system service currently runs as root.
 

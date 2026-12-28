@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+if [ ! -f /etc/keymou.json ]; then
+  python3 - <<'PY'
+import json
+import secrets
+with open('/usr/share/keymou/config.example.json') as stream:
+    config = json.load(stream)
+config['token'] = secrets.token_urlsafe(32)
+with open('/etc/keymou.json', 'w') as stream:
+    json.dump(config, stream, indent=2)
+    stream.write('\n')
+PY
+  chmod 600 /etc/keymou.json
+fi
+
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  systemctl enable keymou.service || true
+  systemctl restart keymou.service || true
+fi

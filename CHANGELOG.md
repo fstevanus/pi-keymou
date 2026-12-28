@@ -2,7 +2,7 @@
 
 All notable changes to this project should be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Keymou does not publish versioned releases yet; changes are tracked under **Unreleased** until a release process exists.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Changes are tracked under **Unreleased** until a `v*` tag publishes a release.
 
 ## [Unreleased]
 
@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Debian package build with a GitHub release workflow that attaches `pi-keymou_VERSION_all.deb` to `v*` releases.
 - Consumer Control HID support for mute, volume, playback, track navigation, and other common media keys.
 - Explicit per-host shortcuts (F1–F10) with drag-and-drop dashboard reordering; shortcut follows card order.
 - Click-to-connect host cards and a Forget action for removing computers and revoking bonds.

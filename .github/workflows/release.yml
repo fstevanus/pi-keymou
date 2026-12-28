@@ -1,0 +1,56 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version for a manual build
+        required: true
+        default: 0.0.0-dev
+permissions:
+  contents: write
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          case "$REF" in
+            refs/tags/*)
+              git fetch --depth 1 origin "$REF"
+              git checkout --detach FETCH_HEAD
+              ;;
+          esac
+      - name: Set version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${{ inputs.version }}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Hardware-independent tests
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 -m compileall -q keymou
+      - name: Build Debian package
+        run: sh deploy/build-deb.sh "$VERSION"
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-keymou-${{ env.VERSION }}-deb
+          path: dist/pi-keymou_*_all.deb
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "Pi Keymou $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "dist/pi-keymou_${VERSION}_all.deb" --clobber
