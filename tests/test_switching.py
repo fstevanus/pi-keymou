@@ -138,6 +138,37 @@ class SwitchingTests(unittest.TestCase):
         self.assertEqual(self.bridge.config['hosts'][2]['name'], 'Renamed')
         self.assertEqual(self.bridge.config['hosts'][2]['shortcut'], 3)
 
+    def test_lcd_toggle_persists_config(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.status.return_value = {'active': True, 'error': ''}
+        self.bridge.save = Mock()
+        self.bridge.set_lcd(True)
+        self.bridge.lcd.start.assert_called_once_with()
+        self.assertTrue(self.bridge.config['lcd'])
+        self.bridge.set_lcd(False)
+        self.bridge.lcd.stop.assert_called_once_with()
+        self.assertFalse(self.bridge.config['lcd'])
+        self.assertEqual(self.bridge.save.call_count, 2)
+
+    def test_lcd_start_failure_leaves_setting_unchanged(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.start.side_effect = OSError('No LCD backpack')
+        self.bridge.config['lcd'] = False
+        self.bridge.save = Mock()
+        with self.assertRaises(ValueError):
+            self.bridge.set_lcd(True)
+        self.assertFalse(self.bridge.config['lcd'])
+        self.bridge.save.assert_not_called()
+
+    def test_lcd_toggle_rejects_non_boolean(self):
+        with self.assertRaises(ValueError):
+            self.bridge.set_lcd('yes')
+
+    def test_status_reports_lcd_state(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.status.return_value = {'active': True, 'error': ''}
+        self.assertEqual(self.bridge.status()['lcd'], {'active': True, 'error': ''})
+
     def test_dashboard_token_optional(self):
         handler = self.app.Handler.__new__(self.app.Handler)
         handler.headers = {}

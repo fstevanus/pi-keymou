@@ -53,6 +53,30 @@ class LcdStatusTests(unittest.TestCase):
         for status, expected in cases:
             self.assertEqual(self.app.lcd_status_lines(status)[1], expected)
 
+    def test_controller_reports_detect_failure(self):
+        controller = self.app.LcdController(Mock())
+        fake = types.SimpleNamespace(SMBus=lambda number: FakeBus())
+        with __import__('unittest').mock.patch.dict(sys.modules, {'smbus2': fake}):
+            with self.assertRaises(OSError):
+                controller.start()
+        status = controller.status()
+        self.assertFalse(status['active'])
+        self.assertIn('No LCD backpack', status['error'])
+
+    def test_controller_starts_and_stops_with_device(self):
+        bridge = Mock()
+        bridge.status.return_value = {'connected': False, 'target': None, 'paused': False,
+                                      'switching': False, 'pairing': {}, 'hosts': []}
+        controller = self.app.LcdController(bridge)
+        bus = FakeBus(respond_to=(0x27,))
+        fake = types.SimpleNamespace(SMBus=lambda number: bus)
+        with __import__('unittest').mock.patch.dict(sys.modules, {'smbus2': fake}):
+            controller.start()
+            self.assertTrue(controller.status()['active'])
+        controller.stop()
+        self.assertFalse(controller.status()['active'])
+        self.assertTrue(bus.closed)
+
 
 class FakeBus:
     def __init__(self, respond_to=()):

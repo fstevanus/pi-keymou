@@ -162,7 +162,7 @@ sudo apt install python3-smbus2 i2c-tools
 sudo i2cdetect -y 1   # backpack usually appears at 0x27 or 0x3F
 ```
 
-Keymou probes 0x27 and 0x3F on startup. If neither responds, it logs `LCD disabled` and keeps running. Set `"lcd": false` in the configuration to disable the feature. A failed update disables the LCD for the current session rather than breaking input forwarding.
+Keymou probes 0x27 and 0x3F on startup. If neither responds, it logs `LCD disabled` and keeps running. Use the dashboard's **Enable LCD** / **Disable LCD** button to start or stop the display without restarting the service; the choice is saved to `/etc/keymou.json`. Set `"lcd": false` in the configuration to disable startup detection. A failed update disables the LCD for the current session rather than breaking input forwarding.
 
 ## Token-free intranet access
 

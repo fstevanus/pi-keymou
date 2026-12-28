@@ -85,3 +85,5 @@ class Lcd1602:
             self._send(0x00)  # backlight off, lines blank
         except Exception:
             pass
+        finally:
+            self.bus.close()
