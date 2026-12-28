@@ -44,6 +44,7 @@ class SwitchingTests(unittest.TestCase):
         b.pressed, b.suppressed = set(), set()
         b.inputs = {}
         b.paused = b.switching = False
+        b.resume_pending = False
         b.pending_address = None
         b.requests = queue.Queue(maxsize=3)
 
@@ -91,6 +92,34 @@ class SwitchingTests(unittest.TestCase):
         self.assertEqual(reports, [bytes([161, 2, 0, 15, 252, 0]),
                                    bytes([161, 2, 1, 0, 0, 0]),
                                    bytes([161, 2, 1, 0, 2, 0])])
+
+    def test_pause_ungrabs_devices_and_resume_grabs_them_again(self):
+        device = Mock()
+        self.bridge.inputs['keyboard'] = device
+
+        self.bridge.set_paused()
+        self.assertTrue(self.bridge.paused)
+        device.ungrab.assert_called_once_with()
+
+        self.bridge.set_paused()
+        self.assertFalse(self.bridge.paused)
+        device.grab.assert_called_once_with()
+
+    def test_resume_shortcut_regrabs_after_local_keys_are_released(self):
+        device = Mock()
+        self.bridge.inputs['keyboard'] = device
+        self.bridge.set_paused(True)
+
+        self.key(29)  # Ctrl
+        self.key(56)  # Alt
+        self.key(1)   # Escape
+        self.assertTrue(self.bridge.paused)
+        self.key(29, 0)
+        self.key(56, 0)
+        self.assertTrue(self.bridge.paused)
+        self.key(1, 0)
+        self.assertFalse(self.bridge.paused)
+        device.grab.assert_called_once_with()
 
     def test_paused_mouse_batch_is_discarded(self):
         self.bridge.paused = True

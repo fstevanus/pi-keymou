@@ -106,6 +106,7 @@ class Bridge:
         self.suppressed = set()
         self.inputs = {}
         self.paused = False
+        self.resume_pending = False
         self.switching = False
         self.pending_address = None
         self.requests = queue.Queue(maxsize=3)
@@ -311,6 +312,32 @@ class Bridge:
         self.bluetooth.send(self.consumer.release_all())
         self.bluetooth.send(self.mouse.release_all())
 
+    def set_paused(self, paused=None):
+        with self.lock:
+            if paused is None:
+                paused = not self.paused
+            if self.paused == paused:
+                return
+            changed = []
+            operation = 'ungrab' if paused else 'grab'
+            rollback = 'grab' if paused else 'ungrab'
+            try:
+                for device in self.inputs.values():
+                    getattr(device, operation)()
+                    changed.append(device)
+            except OSError:
+                LOG.exception('Cannot %s input devices', operation)
+                for device in changed:
+                    try:
+                        getattr(device, rollback)()
+                    except OSError:
+                        LOG.exception('Cannot restore input grab state')
+                return
+            self.release()
+            self.paused = paused
+            self.resume_pending = False
+            self.suppressed.update(self.pressed)
+
     def _switch_worker(self):
         while True:
             address = self.requests.get()
@@ -354,8 +381,13 @@ class Bridge:
                     self.pressed.discard(event.code)
                 ctrl = bool(self.pressed & {E.KEY_LEFTCTRL, E.KEY_RIGHTCTRL})
                 alt = bool(self.pressed & {E.KEY_LEFTALT, E.KEY_RIGHTALT})
+                if self.resume_pending and event.value == 0 and not self.pressed & {
+                        E.KEY_LEFTCTRL, E.KEY_RIGHTCTRL, E.KEY_LEFTALT,
+                        E.KEY_RIGHTALT, E.KEY_ESC}:
+                    self.resume_pending = False
+                    self.set_paused(False)
                 if event.value == 1 and ctrl and alt:
-                    if E.KEY_F1 <= event.code <= E.KEY_F10:
+                    if E.KEY_F1 <= event.code <= E.KEY_F10 and not self.paused:
                         self.suppressed.add(event.code)
                         shortcut = event.code - E.KEY_F1 + 1
                         host = self._host_by_shortcut(shortcut)
@@ -366,9 +398,11 @@ class Bridge:
                                 LOG.warning('%s', exc)
                         return
                     if event.code == E.KEY_ESC:
-                        self.release()
-                        self.paused = not self.paused
-                        self.suppressed.update(self.pressed)
+                        if self.paused:
+                            self.suppressed.add(event.code)
+                            self.resume_pending = True
+                        else:
+                            self.set_paused(True)
                         return
                 if event.code in self.suppressed:
                     if event.value == 0:
@@ -465,8 +499,10 @@ class Bridge:
                 if not is_input or (not selected and device.info.bustype != E.BUS_USB):
                     device.close()
                     continue
-                device.grab()
-                self.inputs[path] = device
+                with self.lock:
+                    if not self.paused:
+                        device.grab()
+                    self.inputs[path] = device
                 LOG.info('Captured %s (%s)', device.name, path)
             except OSError as exc:
                 if device:
@@ -556,10 +592,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == '/api/pair/answer':
                 self.bridge.bluetooth.answer_pairing(accept=data.get('accept', False), passkey=data.get('passkey'))
             elif self.path == '/api/pause':
-                with self.bridge.lock:
-                    self.bridge.release()
-                    self.bridge.paused = not self.bridge.paused
-                    self.bridge.suppressed.update(self.bridge.pressed)
+                self.bridge.set_paused()
             else:
                 return self.reply(404, {'error': 'Not found'})
             self.reply(202, {'ok': True})
