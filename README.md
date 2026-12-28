@@ -63,7 +63,7 @@ Follow the **[installation and pairing guide](docs/installation.md)**. It covers
 | Select additional computers | Ctrl + Alt + F3 … F10 |
 | Pause or resume forwarding | Ctrl + Alt + Esc |
 
-The dashboard is available at `http://YOUR_PI_ADDRESS:8080` with the example network binding. Switching requires a Bluetooth reconnection and is not instantaneous. Pausing does not return USB input to the Pi console; stop the service over SSH to do that.
+The dashboard is available at `http://YOUR_PI_ADDRESS:8080` with the example network binding. Switching requires a Bluetooth reconnection and is not instantaneous. Pausing releases the USB input devices so they work on the Pi; resume to send input to the selected computer again.
 
 ## Documentation
 

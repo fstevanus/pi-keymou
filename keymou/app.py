@@ -86,6 +86,9 @@ def normalize_config(config):
     config.setdefault('hosts', [])
     config.setdefault('devices', [])
     config.setdefault('reconnect', True)
+    config.setdefault('lcd', True)
+    if not isinstance(config['lcd'], bool):
+        raise ValueError('lcd must be true or false')
     config['hosts'] = normalize_hosts(config.get('hosts', []))
     last_host = config.get('last_host')
     if last_host is None or last_host == '':
@@ -102,10 +105,12 @@ class Bridge:
         self.bluetooth = Bluetooth(self.config.get('adapter', 'hci0'))
         self.keyboard, self.consumer, self.mouse = Keyboard(), ConsumerControl(), Mouse()
         self.lock = threading.RLock()
+        self.lcd = LcdController(self)
         self.pressed = set()
         self.suppressed = set()
         self.inputs = {}
         self.paused = False
+        self.resume_pending = False
         self.switching = False
         self.pending_address = None
         self.requests = queue.Queue(maxsize=3)
@@ -311,6 +316,32 @@ class Bridge:
         self.bluetooth.send(self.consumer.release_all())
         self.bluetooth.send(self.mouse.release_all())
 
+    def set_paused(self, paused=None):
+        with self.lock:
+            if paused is None:
+                paused = not self.paused
+            if self.paused == paused:
+                return
+            changed = []
+            operation = 'ungrab' if paused else 'grab'
+            rollback = 'grab' if paused else 'ungrab'
+            try:
+                for device in self.inputs.values():
+                    getattr(device, operation)()
+                    changed.append(device)
+            except OSError:
+                LOG.exception('Cannot %s input devices', operation)
+                for device in changed:
+                    try:
+                        getattr(device, rollback)()
+                    except OSError:
+                        LOG.exception('Cannot restore input grab state')
+                return
+            self.release()
+            self.paused = paused
+            self.resume_pending = False
+            self.suppressed.update(self.pressed)
+
     def _switch_worker(self):
         while True:
             address = self.requests.get()
@@ -354,8 +385,13 @@ class Bridge:
                     self.pressed.discard(event.code)
                 ctrl = bool(self.pressed & {E.KEY_LEFTCTRL, E.KEY_RIGHTCTRL})
                 alt = bool(self.pressed & {E.KEY_LEFTALT, E.KEY_RIGHTALT})
+                if self.resume_pending and event.value == 0 and not self.pressed & {
+                        E.KEY_LEFTCTRL, E.KEY_RIGHTCTRL, E.KEY_LEFTALT,
+                        E.KEY_RIGHTALT, E.KEY_ESC}:
+                    self.resume_pending = False
+                    self.set_paused(False)
                 if event.value == 1 and ctrl and alt:
-                    if E.KEY_F1 <= event.code <= E.KEY_F10:
+                    if E.KEY_F1 <= event.code <= E.KEY_F10 and not self.paused:
                         self.suppressed.add(event.code)
                         shortcut = event.code - E.KEY_F1 + 1
                         host = self._host_by_shortcut(shortcut)
@@ -366,9 +402,11 @@ class Bridge:
                                 LOG.warning('%s', exc)
                         return
                     if event.code == E.KEY_ESC:
-                        self.release()
-                        self.paused = not self.paused
-                        self.suppressed.update(self.pressed)
+                        if self.paused:
+                            self.suppressed.add(event.code)
+                            self.resume_pending = True
+                        else:
+                            self.set_paused(True)
                         return
                 if event.code in self.suppressed:
                     if event.value == 0:
@@ -465,13 +503,29 @@ class Bridge:
                 if not is_input or (not selected and device.info.bustype != E.BUS_USB):
                     device.close()
                     continue
-                device.grab()
-                self.inputs[path] = device
+                with self.lock:
+                    if not self.paused:
+                        device.grab()
+                    self.inputs[path] = device
                 LOG.info('Captured %s (%s)', device.name, path)
             except OSError as exc:
                 if device:
                     device.close()
                 LOG.warning('Cannot capture %s: %s', path, exc)
+
+    def set_lcd(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError('enabled must be true or false')
+        if enabled:
+            try:
+                self.lcd.start()
+            except Exception as exc:
+                raise ValueError(f'LCD unavailable: {exc}') from exc
+        else:
+            self.lcd.stop()
+        with self.lock:
+            self.config['lcd'] = enabled
+            self.save()
 
     def status(self):
         with self.lock:
@@ -480,9 +534,10 @@ class Bridge:
             pending = self.pending_address
         status = self.bluetooth.status()
         status['target'] = normalize_address(status.get('target') or '') if status.get('target') else None
+        lcd = self.lcd.status() if getattr(self, 'lcd', None) else {'active': False, 'error': ''}
         return {**status, 'paused': self.paused, 'switching': self.switching or pending is not None,
                 'pending_target': pending, 'hosts': hosts, 'inputs': inputs,
-                'pairing': self.bluetooth.pairing_status()}
+                'pairing': self.bluetooth.pairing_status(), 'lcd': lcd}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -556,10 +611,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == '/api/pair/answer':
                 self.bridge.bluetooth.answer_pairing(accept=data.get('accept', False), passkey=data.get('passkey'))
             elif self.path == '/api/pause':
-                with self.bridge.lock:
-                    self.bridge.release()
-                    self.bridge.paused = not self.bridge.paused
-                    self.bridge.suppressed.update(self.bridge.pressed)
+                self.bridge.set_paused()
+            elif self.path == '/api/lcd':
+                self.bridge.set_lcd(data.get('enabled'))
             else:
                 return self.reply(404, {'error': 'Not found'})
             self.reply(202, {'ok': True})
@@ -588,37 +642,67 @@ def lcd_status_lines(status):
     return line1, line2
 
 
-def start_lcd(bridge, config):
-    """Start the optional LCD status thread; returns a shutdown callback."""
-    try:
-        from .lcd import Lcd1602
-    except ImportError:
-        LOG.info('LCD disabled: smbus2 is not installed')
-        return None
-    try:
-        lcd = Lcd1602.detect(lambda number: __import__('smbus2').SMBus(number))
-    except Exception as exc:
-        LOG.info('LCD disabled: %s', exc)
-        return None
-    LOG.info('LCD status display enabled')
+class LcdController:
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.lock = threading.Lock()
+        self.thread = None
+        self.stop_event = None
+        self.error = ''
 
-    stop = threading.Event()
+    def status(self):
+        return {'active': self.thread is not None and self.thread.is_alive(),
+                'error': self.error}
 
-    def loop():
-        last = None
-        while not stop.wait(1):
+    def start(self):
+        with self.lock:
+            if self.thread and self.thread.is_alive():
+                return
             try:
-                lines = lcd_status_lines(bridge.status())
-                if lines != last:
-                    lcd.text(*lines)
-                    last = lines
-            except Exception:
-                LOG.exception('LCD update failed; disabling LCD')
-                break
-        lcd.close()
+                from .lcd import Lcd1602
+                lcd = Lcd1602.detect(lambda number: __import__('smbus2').SMBus(number))
+            except ImportError:
+                self.error = 'smbus2 is not installed'
+                LOG.info('LCD disabled: %s', self.error)
+                raise OSError(self.error)
+            except Exception as exc:
+                self.error = str(exc)
+                LOG.info('LCD disabled: %s', exc)
+                raise
+            LOG.info('LCD status display enabled')
+            self.error = ''
+            stop = threading.Event()
 
-    threading.Thread(target=loop, daemon=True).start()
-    return stop.set
+            def loop():
+                last = None
+                try:
+                    while not stop.wait(1):
+                        try:
+                            lines = lcd_status_lines(self.bridge.status())
+                            if lines != last:
+                                lcd.text(*lines)
+                                last = lines
+                        except Exception:
+                            LOG.exception('LCD update failed; disabling LCD')
+                            self.error = 'LCD update failed'
+                            break
+                finally:
+                    lcd.close()
+
+            thread = threading.Thread(target=loop, daemon=True)
+            self.stop_event = stop
+            self.thread = thread
+            thread.start()
+
+    def stop(self):
+        with self.lock:
+            stop, thread = self.stop_event, self.thread
+            self.stop_event = self.thread = None
+            self.error = ''
+            if stop:
+                stop.set()
+            if thread:
+                thread.join(timeout=2)
 
 
 def main():
@@ -640,12 +724,15 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if config.get('connect_on_start', False) and config['hosts'] and not config.get('last_host'):
         bridge.request(0)
-    lcd_stop = start_lcd(bridge, config) if config.get('lcd', True) else None
+    if config.get('lcd', True):
+        try:
+            bridge.lcd.start()
+        except Exception:
+            pass
     try:
         bridge.capture()
     finally:
-        if lcd_stop:
-            lcd_stop()
+        bridge.lcd.stop()
         server.shutdown()
         bridge.bluetooth.disconnect()
 

@@ -162,7 +162,7 @@ sudo apt install python3-smbus2 i2c-tools
 sudo i2cdetect -y 1   # backpack usually appears at 0x27 or 0x3F
 ```
 
-Keymou probes 0x27 and 0x3F on startup. If neither responds, it logs `LCD disabled` and keeps running. Set `"lcd": false` in the configuration to disable the feature. A failed update disables the LCD for the current session rather than breaking input forwarding.
+Keymou probes 0x27 and 0x3F on startup. If neither responds, it logs `LCD disabled` and keeps running. Use the dashboard's **Enable LCD** / **Disable LCD** button to start or stop the display without restarting the service; the choice is saved to `/etc/keymou.json`. Set `"lcd": false` in the configuration to disable startup detection. A failed update disables the LCD for the current session rather than breaking input forwarding.
 
 ## Token-free intranet access
 
@@ -180,7 +180,7 @@ Set `"token": ""` in `/etc/keymou.json` and restart Keymou to open the dashboard
 
 The dashboard accepts the configured token and shows captured USB devices, connection status, errors, and computer buttons. A phone on your home Wi-Fi can open it too. The token stays in browser memory and must be entered again after reloading.
 
-Switching releases keyboard keys and mouse buttons on the old connection, then connects to the selected host. Release held keys and press them again after switching. Ctrl/Alt modifier presses can reach the old computer before the F-key is detected, but the switching F-key is consumed. Pause stops forwarding while continuing to capture input; it does **not** return the keyboard to the Pi console. Use SSH and `sudo systemctl stop keymou` for local-console recovery.
+Switching releases keyboard keys and mouse buttons on the old connection, then connects to the selected host. Release held keys and press them again after switching. Ctrl/Alt modifier presses can reach the old computer before the F-key is detected, but the switching F-key is consumed. Pause releases the captured USB devices so keyboard and mouse input goes to the Pi locally; resume grabs them again and sends input to the selected computer. Keep SSH available for recovery if a device cannot be ungrabbed.
 
 Automatic device discovery captures USB devices exposing keyboard keys or a left mouse button, and detects newly attached devices every two seconds. To restrict capture, put stable paths in `devices`, for example:
 

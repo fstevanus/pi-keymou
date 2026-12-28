@@ -44,6 +44,7 @@ class SwitchingTests(unittest.TestCase):
         b.pressed, b.suppressed = set(), set()
         b.inputs = {}
         b.paused = b.switching = False
+        b.resume_pending = False
         b.pending_address = None
         b.requests = queue.Queue(maxsize=3)
 
@@ -92,6 +93,34 @@ class SwitchingTests(unittest.TestCase):
                                    bytes([161, 2, 1, 0, 0, 0]),
                                    bytes([161, 2, 1, 0, 2, 0])])
 
+    def test_pause_ungrabs_devices_and_resume_grabs_them_again(self):
+        device = Mock()
+        self.bridge.inputs['keyboard'] = device
+
+        self.bridge.set_paused()
+        self.assertTrue(self.bridge.paused)
+        device.ungrab.assert_called_once_with()
+
+        self.bridge.set_paused()
+        self.assertFalse(self.bridge.paused)
+        device.grab.assert_called_once_with()
+
+    def test_resume_shortcut_regrabs_after_local_keys_are_released(self):
+        device = Mock()
+        self.bridge.inputs['keyboard'] = device
+        self.bridge.set_paused(True)
+
+        self.key(29)  # Ctrl
+        self.key(56)  # Alt
+        self.key(1)   # Escape
+        self.assertTrue(self.bridge.paused)
+        self.key(29, 0)
+        self.key(56, 0)
+        self.assertTrue(self.bridge.paused)
+        self.key(1, 0)
+        self.assertFalse(self.bridge.paused)
+        device.grab.assert_called_once_with()
+
     def test_paused_mouse_batch_is_discarded(self):
         self.bridge.paused = True
         self.bridge.event_batch([types.SimpleNamespace(type=2, code=0, value=10)])
@@ -108,6 +137,37 @@ class SwitchingTests(unittest.TestCase):
         self.assertEqual(len(self.bridge.config['hosts']), 3)
         self.assertEqual(self.bridge.config['hosts'][2]['name'], 'Renamed')
         self.assertEqual(self.bridge.config['hosts'][2]['shortcut'], 3)
+
+    def test_lcd_toggle_persists_config(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.status.return_value = {'active': True, 'error': ''}
+        self.bridge.save = Mock()
+        self.bridge.set_lcd(True)
+        self.bridge.lcd.start.assert_called_once_with()
+        self.assertTrue(self.bridge.config['lcd'])
+        self.bridge.set_lcd(False)
+        self.bridge.lcd.stop.assert_called_once_with()
+        self.assertFalse(self.bridge.config['lcd'])
+        self.assertEqual(self.bridge.save.call_count, 2)
+
+    def test_lcd_start_failure_leaves_setting_unchanged(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.start.side_effect = OSError('No LCD backpack')
+        self.bridge.config['lcd'] = False
+        self.bridge.save = Mock()
+        with self.assertRaises(ValueError):
+            self.bridge.set_lcd(True)
+        self.assertFalse(self.bridge.config['lcd'])
+        self.bridge.save.assert_not_called()
+
+    def test_lcd_toggle_rejects_non_boolean(self):
+        with self.assertRaises(ValueError):
+            self.bridge.set_lcd('yes')
+
+    def test_status_reports_lcd_state(self):
+        self.bridge.lcd = Mock()
+        self.bridge.lcd.status.return_value = {'active': True, 'error': ''}
+        self.assertEqual(self.bridge.status()['lcd'], {'active': True, 'error': ''})
 
     def test_dashboard_token_optional(self):
         handler = self.app.Handler.__new__(self.app.Handler)
