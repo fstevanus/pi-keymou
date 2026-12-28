@@ -19,6 +19,24 @@ Bluetooth controls the computers; Wi-Fi/Ethernet is only needed for administrati
 
 Enable SSH when preparing Raspberry Pi OS Lite and keep an SSH session open during setup. The service exclusively captures USB keyboard/mouse input, including input that would normally go to the Pi console.
 
+### From a release package
+
+Download the latest `.deb` from GitHub Releases and install it:
+
+```sh
+sudo apt install ./pi-keymou_VERSION_all.deb
+```
+
+The package installs `/opt/keymou`, `keymou.service`, and `/usr/share/keymou/config.example.json`. On first install it creates `/etc/keymou.json` with a random dashboard token, enables the service, and starts it. Read the generated token with:
+
+```sh
+sudo python3 -c 'import json; print(json.load(open("/etc/keymou.json"))["token"])'
+```
+
+Continue at **2. Reserve the Bluetooth HID profile**, then restart Keymou with `sudo systemctl restart keymou`. To update, install the newer `.deb` the same way; your `/etc/keymou.json` is kept.
+
+### From source
+
 Clone the repository on the Pi (install `git` first if needed), then run these commands from its root directory:
 
 ```sh
@@ -76,6 +94,7 @@ Replace `token` with that value. Leave `reconnect` enabled to reconnect to the l
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now keymou
+sudo systemctl restart keymou
 sudo journalctl -u keymou -n 50 --no-pager
 ```
 
@@ -135,6 +154,8 @@ sudo systemctl restart keymou
 Select a computer with the shortcut or dashboard. If desired, set `connect_on_start` to `true` to try connecting to the first configured computer on boot. If a computer is asleep or out of range, the reconnect worker retries the last selected computer; selecting it again also requests an immediate attempt.
 
 ## Updating
+
+For a package install, download the newer `.deb` and run `sudo apt install ./pi-keymou_VERSION_all.deb`; your live configuration is kept.
 
 From your repository checkout, review changes before installing them. Back up the live config somewhere private; do not place it in the repository.
 
@@ -212,4 +233,4 @@ systemctl status keymou bluetooth
 
 If the service fails to bind or register its HID profile, confirm the input plugin is disabled and no other HID bridge is running. If pairing fails, remove the pairing on **both** sides and retry with the service running. Capture `sudo btmon` alongside service logs when diagnosing protocol compatibility. Logs/captures can include Bluetooth device identifiers.
 
-To undo the setup, stop and disable `keymou`, remove only the Bluetooth override you added (normally `/etc/systemd/system/bluetooth.service.d/override.conf`), then run `sudo systemctl daemon-reload` and `sudo systemctl restart bluetooth`. Remove `/opt/keymou`, `/etc/keymou.json`, and `/etc/systemd/system/keymou.service` if no longer needed.
+To undo the setup, stop and disable `keymou`, remove only the Bluetooth override you added (normally `/etc/systemd/system/bluetooth.service.d/override.conf`), then run `sudo systemctl daemon-reload` and `sudo systemctl restart bluetooth`. Remove `/opt/keymou`, `/etc/keymou.json`, and `/etc/systemd/system/keymou.service` if no longer needed. For a package install, `sudo apt purge pi-keymou` removes the service, code, and `/etc/keymou.json`.
