@@ -15,7 +15,7 @@ A BlueZ `Agent1` advertises `KeyboardDisplay`. The dashboard opens a two-minute 
 
 The last-selected host is retried while disconnected. Reconnection does not choose other hosts automatically. Pairing mode suspends automatic retries; selecting another host remains an explicit action.
 
-Per-host `connection_mode` controls outbound reconnect behavior: `auto`/`device` allow Pi-initiated connect attempts; `host` ("Wait for computer") does not repeatedly force outbound reconnects and avoids retry loops while that target is already selected/disconnected waiting for the computer to initiate. This is a pragmatic mode for platforms with unreliable host-side acceptance of Pi-initiated HID reconnection (Windows behavior is currently uncertain and not guaranteed).
+Per-host `connection_mode` controls outbound reconnect behavior: `auto`/`device` allow Pi-initiated connect attempts; `host` ("Wait for computer") does not repeatedly force outbound reconnects and avoids retry loops while that target is already selected/disconnected waiting for the computer to initiate. This is a pragmatic mode for platforms whose Bluetooth stack or driver does not reliably accept Pi-initiated HID reconnection (seen on some Windows setups).
 
 ## HTTP API
 

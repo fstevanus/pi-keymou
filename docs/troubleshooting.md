@@ -35,7 +35,7 @@ A Bluetooth bond does not guarantee that both HID channels are open. Select the 
 
 ### Windows: PSM not supported
 
-This was an implementation bug, now fixed: the BlueZ profile was registered without an explicit `PSM` option, so BlueZ never opened the HID control listener and **every computer-initiated connection to the Pi was refused** with “Connection refused — PSM not supported”. Registering the profile with `PSM: 17` (and keeping the interrupt listener on PSM 19) resolved it; pairing and HID input then worked on the tested Windows host with the host set to “Wait for computer” mode.
+This was an implementation bug, now fixed: the BlueZ profile was registered without an explicit `PSM` option, so BlueZ never opened the HID control listener and **every computer-initiated connection to the Pi was refused** with “Connection refused — PSM not supported”. Registering the profile with `PSM: 17` (and keeping the interrupt listener on PSM 19) resolved it; pairing, connection, and HID input then worked on the tested Windows host.
 
 If you still see this error:
 
@@ -44,7 +44,7 @@ If you still see this error:
 - set the host's connection mode to “Wait for computer” and connect from that computer's Bluetooth settings, since some stacks do not accept device-initiated dials reliably;
 - remove and re-pair the bond on both sides if the host cached the old service state.
 
-Inspect Keymou's device properties in Windows and check whether a keyboard/mouse HID service or driver error is shown. Report the Windows build, Bluetooth adapter/driver, and a sanitized error description. If retrying pairing, remove the bond on both sides first. No Windows fix is currently verified.
+If the error persists after updating, inspect Keymou's device properties in Windows and check whether a keyboard/mouse HID service or driver error is shown. Report the Windows build, Bluetooth adapter/driver, and a sanitized error description. If retrying pairing, remove the bond on both sides first.
 
 Do not disable OS security features or install unsigned drivers as a workaround.
 
