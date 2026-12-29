@@ -46,7 +46,7 @@ The dashboard order defines shortcuts: the first card is Ctrl + Alt + F1, the se
 
 For manual removal, stop Keymou, delete the host entry from `hosts`, clear `last_host` if it refers to that host, and restart. If needed, also run `sudo bluetoothctl remove HOST_BLUETOOTH_ADDRESS`.
 
-**Windows note (current uncertainty):** Windows HID reconnection behavior can vary by stack/driver state. Keymou cannot guarantee automatic reconnection on Windows in every case. If `auto`/`device` mode does not reconnect reliably after switching away and back, set that host to `host` ("Wait for computer") and initiate the connection from Windows Bluetooth settings/devices UI.
+**Windows note:** Windows pairing, connection, and HID input are verified working on one tested host. Reconnection behavior can still vary by Windows build and Bluetooth driver state. If `auto`/`device` mode does not reconnect reliably after switching away and back, set that host to `host` ("Wait for computer") and initiate the connection from Windows Bluetooth settings/devices UI.
 
 ## Input selection
 
