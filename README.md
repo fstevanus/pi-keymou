@@ -23,7 +23,7 @@ USB mouse ────┘          │               └─ Windows computer
 | --- | --- |
 | Raspberry Pi 3 Model B | Runs headlessly on a Debian 13-based Raspberry Pi installation, BlueZ 5.82 |
 | Ubuntu host | Keyboard, mouse, scrolling, and reconnection after service restart have worked |
-| Windows host | Pairing and HID input verified working on one tested Windows host after the PSM 17 listener fix |
+| Windows host | Pairing, connection (host- and Pi-initiated), and HID input verified working on one tested Windows host after the PSM 17 listener fix |
 | Mouse smoothness | Movement batching implemented; latency and radio interference still need evaluation |
 | Pi Zero W / other boards | Not verified; Zero W also needs a suitable USB OTG hub |
 | Login, UAC, BIOS, disk unlock | Not verified; do not rely on pre-boot support |
